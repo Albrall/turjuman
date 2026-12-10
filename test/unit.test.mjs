@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
 import { alive, anchorNotes, briefInput, briefPrompt, cacheKey, createBoard, makeBatches, misnamed, readBrief, readNotes, resumeBoard, startHelper, surelyName, systemPrompt } from '../lib/board.mjs'
 import { mergeReport, monthKey, reportHtml } from '../lib/report.mjs'
+import { clocks, minutesFor, perMinute, projectCost, readable } from '../lib/forecast.mjs'
 import { ConfigError, assertProviderAllowed, decodeConfig, decodeText, encodeConfig, encodeText, normalize, readLimited, readTextLimited, MAX_SUBTITLE_BYTES } from '../lib/config.mjs'
 import { failure, freshCaps, loosen, readMap } from '../lib/llm.mjs'
 import { pickLanguage, rank, sourceSettings } from '../lib/sources.mjs'
@@ -1296,6 +1297,62 @@ describe('the monthly report (idea 38)', () => {
     assert.ok(page.length > 500 && page.includes('<html'))
     const noUsage = reportHtml({ episodes: 1, tv: 0, film: 1, lines: 10, requests: 1, tokensP: 0, tokensC: 0, withUsage: 0, hits: 0 }, 'نوفمبر 2026')
     assert.match(noUsage, /ما يرسل إحصاءات/)
+  })
+})
+
+describe('من الحلقات إلى الوقت: كم دقيقة فيديو تكفيها حصة اليوم', () => {
+  test('the forecast grows with the video, and the brief and the notes are paid once per episode', () => {
+    const short = projectCost(22)
+    const long = projectCost(45)
+    assert.ok(long.total > short.total * 1.5, `${long.total} vs ${short.total}`)
+    assert.ok(short.total > 45_000 && short.total < 90_000, `a 22-minute episode sits near 61k tokens, got ${short.total}`)
+    assert.ok(projectCost(100).total > 150_000, 'a film is a few hundred thousand tokens')
+    // fewer lines in the same minutes means fewer tokens: it is the dialogue that costs
+    assert.ok(projectCost(22, { cuesPerMinute: 8 }).total < short.total)
+    // reasoning models pay for their thinking in the output
+    assert.ok(projectCost(22, { reasoningShare: 0.5 }).total > short.total)
+  })
+
+  test('a daily share becomes minutes and hours, not "episodes"', () => {
+    const buildLight = readable(2_500_000)
+    assert.ok(buildLight.minutes > 700 && buildLight.minutes < 1100, `≈15 hours, got ${buildLight.minutes}`)
+    assert.match(buildLight.text, /ساعة/)
+    const launchLight = readable(10_000_000)
+    assert.ok(launchLight.minutes > 2800 && launchLight.minutes < 4400, `≈60 hours, got ${launchLight.minutes}`)
+    const buildHeavy = readable(250_000)
+    assert.ok(buildHeavy.minutes > 70 && buildHeavy.minutes < 110, `≈1.5 hours, got ${buildHeavy.minutes}`)
+    // ten times the tokens, ten times the time
+    assert.ok(Math.abs(launchLight.minutes / buildLight.minutes - 4) < 0.01)
+    assert.equal(clocks(0).text, 'لا شيء')
+    assert.equal(clocks(60).text, '١ ساعة')
+    assert.equal(clocks(95).text, '١ ساعة و٣٥ دقيقة')
+    // episodes are only a sanity check on top: 22, 45 and 100 minutes
+    assert.ok(Math.abs(buildLight.episodes.short - buildLight.minutes / 22) < 1e-9)
+  })
+
+  test("the user's own ledger beats the guess, once there is enough of it", () => {
+    const guessed = perMinute()
+    assert.equal(guessed.measured, false)
+    assert.ok(guessed.tokens > 2200 && guessed.tokens < 3400, `≈2.8k tokens a minute, got ${guessed.tokens}`)
+    const ledger = { lines: 1_170, tokensP: 350_000, tokensC: 100_000, withUsage: 3 }   // 1170 lines ≈ 90 minutes
+    const measured = perMinute({}, ledger)
+    assert.equal(measured.measured, true)
+    assert.ok(Math.abs(measured.tokens - 5000) < 1, `450k over 90 minutes, got ${measured.tokens}`)
+    assert.equal(measured.samples, 1170)
+    // too little history: still the guess, and it says so
+    assert.equal(perMinute({}, { lines: 12, tokensP: 9, tokensC: 9, withUsage: 1 }).measured, false)
+    // no usage from the provider: the guess
+    assert.equal(perMinute({}, { lines: 5_000, tokensP: 0, tokensC: 0, withUsage: 0 }).measured, false)
+    assert.equal(minutesFor(0).minutes, 0)
+  })
+
+  test('the monthly report tells the same money in time', () => {
+    const page = reportHtml({ episodes: 2, tv: 1, film: 1, lines: 1_170, requests: 6, tokensP: 500_000, tokensC: 120_000, withUsage: 2, hits: 1 }, 'ديسمبر 2026')
+    assert.match(page, /مدة ترجمة مقابلها/)
+    assert.match(page, /١ ساعة و٣٠ دقيقة/)
+    assert.match(page, /تقديرك المحسوب/)
+    const fresh = reportHtml({ episodes: 1, tv: 1, film: 0, lines: 40, requests: 3, tokensP: 120000, tokensC: 30000, withUsage: 1, hits: 0 }, 'ديسمبر 2026')
+    assert.match(fresh, /تقدير افتراضي/)
   })
 })
 

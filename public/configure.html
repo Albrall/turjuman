@@ -78,6 +78,14 @@
   .result li span { display: block; }
   .result .from { color: var(--muted); font-size: 13.5px; direction: ltr; text-align: left; white-space: pre-line; }
   .result .to { white-space: pre-line; }
+  .free-panel { margin-top: 14px; border: 1px solid #2f6f58; border-radius: 12px; padding: 14px 16px; background: #12241d; font-size: 14.5px; }
+  .free-panel h3 { margin: 0 0 8px; font-size: 16px; }
+  .free-panel p { margin: 0 0 8px; }
+  .free-panel table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13.5px; }
+  .free-panel th, .free-panel td { border: 1px solid #2f6f58; padding: 6px 8px; text-align: right; }
+  .free-panel th { background: #1a352b; }
+  .free-panel .best { border-inline-start: 3px solid var(--good); background: #16263a; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .free-panel code { direction: ltr; unicode-bidi: embed; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
   .link { margin-top: 12px; }
   .link input { font-size: 12.5px; color: var(--muted); }
   .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff5; border-top-color: #fff; animation: spin .8s linear infinite; }
@@ -127,7 +135,7 @@
     <div class="providers" role="radiogroup" aria-label="المزوّد">
       <label><input type="radio" name="provider" value="gemini" checked><b>Gemini</b><small>مجاني ضمن حدود Google</small></label>
       <label><input type="radio" name="provider" value="openrouter"><b>OpenRouter</b><small>نماذج كثيرة بمفتاح واحد</small></label>
-      <label><input type="radio" name="provider" value="openai"><b>OpenAI</b><small>مدفوع</small></label>
+      <label><input type="radio" name="provider" value="openai"><b>OpenAI</b><small>مدفوع + حصة مجانية يومية بمشاركة البيانات</small></label>
       <label><input type="radio" name="provider" value="custom"><b>مخصّص</b><small>أي خدمة بصيغة OpenAI</small></label>
     </div>
 
@@ -142,10 +150,60 @@
         <button type="button" id="reveal" aria-pressed="false">إظهار</button>
       </div>
     </div>
-    <div class="field" style="margin-bottom:0">
+    <div class="field" id="model-row" style="margin-bottom:0">
       <label for="model">النموذج</label>
       <input id="model" type="text" dir="ltr" autocomplete="off" spellcheck="false">
       <small id="model-hint"></small>
+    </div>
+    <div class="field" id="model-select-row" hidden>
+      <label for="model-select">النموذج — اختر من الحصة المجانية اليومية</label>
+      <select id="model-select" dir="ltr">
+        <optgroup label="⭐ خفيفة — الأفضل للترجمة (2.5M/يوم Build · 10M/يوم Launch/Grow)">
+          <option value="gpt-5.4-mini">gpt-5.4-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) ⭐ موصى به</option>
+          <option value="gpt-5-mini">gpt-5-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.6-luna">gpt-5.6-luna — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.6-terra">gpt-5.6-terra — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-4.1-mini">gpt-4.1-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-4o-mini">gpt-4o-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.4-nano">gpt-5.4-nano — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) — أسرع، أضعف بالتعابير</option>
+          <option value="gpt-5-nano">gpt-5-nano — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-4.1-nano">gpt-4.1-nano — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="o4-mini">o4-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="o1-mini">o1-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+        </optgroup>
+        <optgroup label="قوية — جودة أعلى، حصص أقل (250K/يوم Build · 1M/يوم Launch/Grow)">
+          <option value="gpt-5.4">gpt-5.4 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.5">gpt-5.5 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.6-sol">gpt-5.6-sol — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-6-sol">gpt-6-sol — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-6-luna">gpt-6-luna — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-6-astra">gpt-6-astra — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-6.1-sol">gpt-6.1-sol — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.2">gpt-5.2 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.1">gpt-5.1 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5">gpt-5 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-5-chat-latest">gpt-5-chat-latest — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-4.1">gpt-4.1 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="gpt-4o">gpt-4o — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="o3">o3 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+          <option value="o1">o1 — 250K/يوم (Build) · 1M/يوم (Launch/Grow)</option>
+        </optgroup>
+        <option value="__custom">✏️ نموذج آخر — اكتبه يدويًا…</option>
+      </select>
+      <small id="model-select-hint">الحصة مشتركة بين موديلات نفس المجموعة، وتتصفر كل يوم 00:00 UTC. التفاصيل والتوصية بالأسفل.</small>
+    </div>
+    <div class="free-panel" id="openai-free" hidden>
+      <h3>🎁 الحصة المجانية اليومية من OpenAI (مشاركة البيانات)</h3>
+      <p>إذا فعّلت <b>«Share inputs and outputs with OpenAI»</b> في <a href="https://platform.openai.com/settings/organization/data-controls/sharing" target="_blank" rel="noopener">إعدادات مشاركة البيانات</a> وظهر لك عرض «You're eligible for free daily usage»، يعطيك OpenAI توكنز مجانية كل يوم على الموديلات أعلاه — بشرط أن يكون في حسابك رصيد موجب، وأن تكون المشاركة مفعّلة على المشروع الذي منه المفتاح.</p>
+      <table>
+        <tr><th>المجموعة</th><th>الحصة (Build بعد شراء $5)</th><th>الحصة (Launch / Grow)</th><th>فيديو تكفيه يوميًا*</th></tr>
+        <tr><td>خفيفة: <code>mini</code> / <code>nano</code> / <code>terra</code> / <code>luna</code></td><td>2.5M توكن</td><td>10M توكن</td><td><b>~١٥ ساعة</b> (~٤١ حلقة أنمي · ٢٢ د)</td><td><b>~٦٠ ساعة</b> (~١٦٣ حلقة)</td></tr>
+        <tr><td>قوية: <code>gpt-5.4</code> / <code>gpt-5.5</code> / <code>gpt-6</code> / <code>gpt-4o</code>…</td><td>250K توكن</td><td>1M توكن</td><td><b>~ساعة ونصف</b> (~٤ حلقات)</td><td><b>~٦ ساعات</b> (~١٦ حلقة)</td></tr>
+      </table>
+      <p>القاعدة اللي تحسب بها وقتك: <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b>، أي ~<b>١٦٨ ألف توكن لكل ساعة</b>، أي ~<b>٦ ساعات لكل مليون توكن</b>. فحصة Build القوية (250 ألف) ≈ ساعة ونصف فيديو فقط؛ وحصة Launch/Grow الخفيفة (10 مليون) ≈ ٦٠ ساعة = موسم أنمي كامل (٢٤ حلقة × ٢٢ د) مرتين ونصف في يوم واحد.</p>
+      <div class="best"><b>⭐ الأفضل للترجمة: <code>gpt-5.4-mini</code></b> (أو <code>gpt-5-mini</code>). أفضل توازن بين جودة العربية والسرعة، وضمن المجموعة الخفيفة فتعطيك <b>عشر أضعاف الوقت</b> مقارنة بالموديلات القوية: ساعة ونصف تصير خمس عشرة ساعة على نفس الحساب. <code>gpt-5.4-nano</code> أسرع لكنه أضعف بالتعابير والأسماء — جرّبه فقط لو الكمية أهم من الجودة. وإذا الجودة أهم من الكمية: <code>gpt-5.4</code> أو <code>gpt-5.6-sol</code>، بس بالوقت القليل أعلاه.</div>
+      <p>* الفيديو يُقاس بالدقيقة لا بالحلقة، لأن الحلقة تتفاوت: أنمي 22 دقيقة، دراما 45، فيلم ~100. التقدير مبني على <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b> (دخل + خرج) بمعدل ~13 سطر ترجمة في الدقيقة، مع قراءة الأسماء وملاحظات المترجم مفعّلتين؛ الحلقة 22 دقيقة ≈ ٦١ ألف توكن، والفيلم 100 دقيقة ≈ ١٩٤ ألف. إعادة المحاولات وحوار أكثف يرفعان الرقم، وإطفاء «ملاحظات المترجم» يخفضه. رقمك الفعلي يظهر في <b>تقرير هذا الشهر</b> بالأسفل، ويُحسب بالدقائق أيضًا.</p>
+      <p>⚠️ البيانات المشاركة قد تُستخدم لتحسين النماذج وتدريبها — لا تشارك بيانات حساسة. الطلب الذي يتجاوز حصة اليوم يُدفع كاملًا بسعر الموديل العادي، والحصة لا تشمل الموديلات المعدّلة (fine-tuned).</p>
     </div>
     <p class="hint" style="margin:12px 0 0">إعداداتك تُحفظ في هذا المتصفح فقط، لتجدها كما تركتها حين تعود. <a href="#" id="forget">مسح المحفوظ</a></p>
   </section>
@@ -240,12 +298,32 @@
   const PRESETS = {
     gemini: { b: 'https://generativelanguage.googleapis.com/v1beta/openai', m: 'gemini-3.5-flash-lite', r: 'minimal', bs: 80, cc: 4, keys: 'https://aistudio.google.com/apikey', hint: 'gemini-3.5-flash-lite سريع ومجاني ضمن حدود Google.' },
     openrouter: { b: 'https://openrouter.ai/api/v1', m: 'google/gemini-3.5-flash-lite', r: '', bs: 80, cc: 4, keys: 'https://openrouter.ai/keys', hint: 'للتجربة المجانية: google/gemma-4-31b-it:free' },
-    openai: { b: 'https://api.openai.com/v1', m: 'gpt-6-luna', r: 'low', bs: 80, cc: 4, keys: 'https://platform.openai.com/api-keys', hint: 'عندك الحصة اليومية المجانية من OpenAI (مشاركة البيانات)؟ اكتب gpt-5.6-terra: أقوى، وكان ضمن حصة الـ2.5 مليون توكن في نوفمبر 2026. بلا الحصة سعره مرتفع.' },
+    openai: { b: 'https://api.openai.com/v1', m: 'gpt-5.4-mini', r: 'low', bs: 80, cc: 4, keys: 'https://platform.openai.com/api-keys', hint: 'اختر من القائمة المنسدلة أعلاه — الموديلات الخفيفة (mini/nano) ضمن حصة الـ2.5M/10M توكن يوميًا بمشاركة البيانات، وهي الأفضل للترجمة من حيث الكمية والجودة.' },
     custom: { b: '', m: '', r: '', bs: 80, cc: 2, keys: '', hint: 'أي خدمة تدعم ‎/chat/completions‎ بصيغة OpenAI.' },
   }
 
   const provider = () => document.querySelector('input[name=provider]:checked').value
   const number = (id, fallback) => ($(id).value.trim() === '' || Number.isNaN(+$(id).value) ? fallback : +$(id).value)
+
+  // OpenAI complimentary daily tokens (data-sharing programme): the models in the dropdown above.
+  // Group 2 (light): 2.5M/day Build · 10M/day Launch/Grow. Group 1 (flagship): 250K/day Build · 1M/day Launch/Grow.
+  // Aliases (gpt-5.4-mini) map to the dated snapshots OpenAI lists (gpt-5.4-mini-2026-03-17, …).
+  const FREE_MODELS = ['gpt-5.4-mini', 'gpt-5-mini', 'gpt-5.6-luna', 'gpt-5.6-terra', 'gpt-4.1-mini', 'gpt-4o-mini', 'gpt-5.4-nano', 'gpt-5-nano', 'gpt-4.1-nano', 'o4-mini', 'o1-mini', 'gpt-5.4', 'gpt-5.5', 'gpt-5.6-sol', 'gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-chat-latest', 'gpt-4.1', 'gpt-4o', 'o3', 'o1']
+  const CUSTOM_MODEL = '__custom'
+
+  // Show the dropdown + free-quota panel only for OpenAI; the text field only for other providers or a custom model.
+  const syncModelFields = () => {
+    const isOpenai = provider() === 'openai'
+    $('model-select-row').hidden = !isOpenai
+    $('openai-free').hidden = !isOpenai
+    const custom = !isOpenai || $('model-select').value === CUSTOM_MODEL
+    $('model-row').hidden = !custom
+    if (isOpenai) {
+      const current = $('model').value.trim()
+      if (current && !FREE_MODELS.includes(current)) $('model-select').value = CUSTOM_MODEL
+      else if (FREE_MODELS.includes(current)) $('model-select').value = current
+    }
+  }
 
   const settings = () => ({
     p: provider(), b: $('base').value.trim().replace(/\/+$/, ''), k: $('key').value.trim(), m: $('model').value.trim(), r: $('effort').value,
@@ -312,11 +390,19 @@
     if (preset.keys) $('key-link').href = preset.keys
     $('model-hint').textContent = preset.hint
     $('result').hidden = true
+    syncModelFields()
     update()
   }
 
   document.querySelectorAll('input[name=provider]').forEach(radio => radio.addEventListener('change', () => usePreset(radio.value)))
   document.querySelectorAll('input:not([name=provider]), select').forEach(field => field.addEventListener('input', update))
+  $('model-select').addEventListener('change', () => {
+    if ($('model-select').value !== CUSTOM_MODEL) $('model').value = $('model-select').value
+    syncModelFields()
+    if ($('model-select').value === CUSTOM_MODEL) $('model').focus()
+    update()
+  })
+  $('model').addEventListener('input', syncModelFields)
 
   $('reveal').addEventListener('click', () => {
     const shown = $('key').type === 'text'

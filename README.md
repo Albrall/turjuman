@@ -17,7 +17,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT" /></a>
 </p>
 
-> **الإصدار الحالي `0.9.8.5`** · 269/269 اختباراً أخضر · CI و Release يعملان على كل وسم · الحزمة `tarjuman-cloudflare.zip` تُرفق تلقائياً بكل إصدار.
+> **الإصدار الحالي `0.9.8.7`** · 274/274 اختباراً أخضر · CI و Release يعملان على كل وسم · الحزمة `tarjuman-cloudflare.zip` تُرفق تلقائياً بكل إصدار.
 >
 > معرّف الإضافة `community.tarjuman.arabic-ai` · اسم الريبو `turjuman` · اسم الـ Worker الافتراضي `tarjuman`.
 
