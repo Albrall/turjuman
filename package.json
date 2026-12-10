@@ -1,6 +1,6 @@
 {
   "name": "tarjuman-addon",
-  "version": "0.9.8.5",
+  "version": "0.9.8.6",
   "description": "Stremio subtitles addon: Arabic translation with your own AI key",
   "type": "module",
   "private": true,
