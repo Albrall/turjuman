@@ -1,0 +1,58 @@
+name: Deploy Cloudflare
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: turjuman-cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Skip superseded updates
+        id: latest
+        env:
+          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          test -n "$current"
+          if [ "$current" = "$TESTED_SHA" ]; then
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipping: main has a newer update.'
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.latest.outputs.deploy == 'true'
+        with:
+          node-version: '20.15'
+          cache: npm
+      - run: npm ci
+        if: steps.latest.outputs.deploy == 'true'
+      - run: npm run build
+        if: steps.latest.outputs.deploy == 'true'
+      - name: Deploy tested update to tarjuman
+        if: steps.latest.outputs.deploy == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.TURJUMAN_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 5b942bc99306d309d2f30fe5f1649c7e
+          WORKER_NAME: tarjuman
+          KV_TITLE: tarjuman-cache
+        run: node deploy.mjs
