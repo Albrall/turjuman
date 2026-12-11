@@ -2411,6 +2411,58 @@ var popcornNotesSearch = async ({ id, type, title, year, episode }, baseUrl, url
   }
   return out;
 });
+var probeOne = async (what, run2) => {
+  const started = Date.now();
+  const seconds2 = () => +((Date.now() - started) / 1e3).toFixed(1);
+  try {
+    const value = await run2();
+    const count = Array.isArray(value) ? value.length : 0;
+    return { source: what, ok: true, status: count ? "ok" : "empty", count, seconds: seconds2() };
+  } catch (error) {
+    const message = String(error?.message || error);
+    const code = Number((message.match(/^(\d{3}) /) || [])[1]) || 0;
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      return { source: what, ok: false, status: "unreachable", error: `لم يرد خلال ${TIMEOUT / 1e3} ثانية`, seconds: seconds2() };
+    }
+    if ([401, 403, 407].includes(code)) return { source: what, ok: false, status: "bad-key", error: `${code} — المفتاح مرفوض`, seconds: seconds2() };
+    if (code) return { source: what, ok: false, status: "unreachable", error: `${code} — الخدمة ردّت بخطأ`, seconds: seconds2() };
+    return { source: what, ok: false, status: "unreachable", error: message.slice(0, 160), seconds: seconds2() };
+  }
+};
+var probeSubdl = (apiKey, urls = {}) => probeOne("subdl", async () => {
+  const apiBase = (urls.subdl || `https://${SUBDL_HOST}`).replace(/\/+$/, "");
+  const params = new URLSearchParams({ api_key: apiKey, type: "movie", imdb_id: "tt0111161" });
+  const body = await getJson2(`${apiBase}/api/v1/subtitles?${params}`, {});
+  if (body?.status === false || body?.success === false) throw new Error(String(body?.error || body?.message || "رفض المفتاح"));
+  return Array.isArray(body?.subtitles) ? body.subtitles : [];
+});
+var probeJimaku = (apiKey, urls = {}) => probeOne("jimaku", async () => {
+  const base = (urls.jimaku || `https://${JIMAKU_HOST}`).replace(/\/+$/, "");
+  const body = await getJson2(`${base}/api/entries/search?anime=true&anilist_id=1`, { authorization: apiKey });
+  if (body?.error || body?.success === false) throw new Error(String(body?.error || "رفض المفتاح"));
+  return Array.isArray(body) ? body : body?.entries || [];
+});
+var probePopcorn = (baseUrl, urls = {}) => probeOne("popcorn", async () => {
+  const base = (baseUrl || urls.popcorn || "https://popcorn-notes.lsoares.workers.dev").replace(/\/+$/, "");
+  const body = await getJson2(`${base}/subtitles/movie/tt0111161.json`, {});
+  return Array.isArray(body?.subtitles) ? body.subtitles : [];
+});
+var probeSourceAddress = (source) => probeOne("source", async () => {
+  const response = await fetch(`${source.replace(/\/+$/, "")}/subtitles/movie/tt0111161.json`, { headers: AGENT2, signal: AbortSignal.timeout(TIMEOUT) });
+  if (!response.ok) throw new Error(`${response.status} from ${new URL(source).host}`);
+  const body = JSON.parse(await readTextLimited(response));
+  return Array.isArray(body?.subtitles) ? body.subtitles : [];
+});
+var probeSources = async (cfg, urls = {}) => {
+  const jobs = [probeSourceAddress(urls.source || "https://opensubtitles-v3.strem.io")];
+  const sd = String(cfg?.sd || "").trim();
+  const jm = String(cfg?.jm || "").trim();
+  const ex = String(cfg?.ex || "").trim();
+  if (sd) jobs.push(probeSubdl(sd, urls));
+  if (jm) jobs.push(probeJimaku(jm, urls));
+  jobs.push(probePopcorn(ex, urls));
+  return Promise.all(jobs);
+};
 var extraSubtitles = async ({ type, id, title, year, episode, empty = false }, cfg, urls = {}) => {
   const sd = String(cfg?.sd || "").trim();
   const jm = String(cfg?.jm || "").trim();
@@ -2720,7 +2772,7 @@ var packNotice = (result) => {
 };
 
 // lib/app.mjs
-var VERSION = "0.9.9.0";
+var VERSION = "0.9.9.1";
 var CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS" };
 var VTT = "text/vtt; charset=utf-8";
 var HEADER = "WEBVTT\n\n";
@@ -3487,13 +3539,15 @@ ${lines.join("\n").slice(0, 6e3)}
     const cues = SAMPLE.map((line, i) => ({ start: i * 3, end: i * 3 + 2, text: line }));
     const board = createBoard({ key: "test", cues, from: "English", about: "a short test", batchSize: 10 });
     const helper = startHelper(board, { ...llmOf(cfg), concurrency: 1 }, { budget: 8, fast: fast() });
+    const sources = sourceSettings(env);
+    const probes = probeSources(cfg, { source: sources.source, subdl: sources.subdl, subdlDl: sources.subdlDl, jimaku: sources.jimaku, popcorn: sources.popcorn }).catch(() => []);
     await Promise.race([helper.finished, sleep(number3("TEST_TIMEOUT_MS", 75e3))]);
     if (board.state !== "done") {
       const reason = board.error || board.lastError || "لم يرد النموذج في الوقت المحدد";
       if (board.state === "running") Object.assign(board, { state: "failed", error: reason });
-      return json(200, { ok: false, error: reason });
+      return json(200, { ok: false, error: reason, sources: await probes });
     }
-    return json(200, { ok: true, seconds: +((Date.now() - started) / 1e3).toFixed(1), lines: cues.map((cue, i) => ({ from: cue.text, to: board.out[i] })) });
+    return json(200, { ok: true, seconds: +((Date.now() - started) / 1e3).toFixed(1), lines: cues.map((cue, i) => ({ from: cue.text, to: board.out[i] })), sources: await probes });
   };
   const handleReport = async () => {
     if (!store.getReport) return text(404, "التقرير يحتاج مخزن الترجمات مفعّلًا");
@@ -3663,6 +3717,10 @@ var configure_default = `<!doctype html>
   .free-panel th, .free-panel td { border: 1px solid #2f6f58; padding: 6px 8px; text-align: right; }
   .free-panel th { background: #1a352b; }
   .free-panel .best { border-inline-start: 3px solid var(--good); background: #16263a; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .sources { margin-top: 10px; font-size: 13.5px }
+  .sources ul { margin: 6px 0 0; padding-inline-start: 18px; }
+  .sources li { margin: 3px 0; }
+  .sources li.bad { color: #ffb4b4; }
   .saved { margin-top: 14px; border: 1px solid #3a6ea5; border-radius: 12px; padding: 12px 14px; background: #101d2b; font-size: 14.5px; }
   .saved[hidden] { display: none; }
   .saved .actions { margin-top: 10px; }
@@ -4147,6 +4205,30 @@ var configure_default = `<!doctype html>
   })
 
   const line = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content })
+
+  // What the test found in the subtitle sources: one line each, with what to do about a bad key or an unreachable address
+  const SOURCE_NAMES = { source: 'مصدر الترجمات الأساسي (OpenSubtitles)', subdl: 'SubDL', jimaku: 'Jimaku', popcorn: 'أوكستندد / Popcorn Notes' }
+  const sourceReport = results => {
+    const box = document.createElement('div')
+    box.className = 'sources'
+    const title = document.createElement('b')
+    title.textContent = 'مصادر الترجمات:'
+    const list = document.createElement('ul')
+    for (const result of results || []) {
+      const item = document.createElement('li')
+      const name = SOURCE_NAMES[result.source] || result.source
+      if (result.status === 'ok') item.textContent = \`✅ \${name}: \${result.count} ترجمة (\${result.seconds} ث)\`
+      else if (result.status === 'empty') item.textContent = \`✅ \${name}: المفتاح يعمل، لكن ما فيه نتائج لهذا الفيلم (\${result.seconds} ث)\`
+      else if (result.status === 'bad-key') item.textContent = \`❌ \${name}: المفتاح مرفوض (\${result.error}) — أعد نسخه من حسابك\`
+      else if (result.status === 'off') item.textContent = \`— \${name}: غير مستخدم\`
+      else item.textContent = \`⚠️ \${name}: \${result.error || 'لم يرد'}\`
+      item.className = result.status === 'bad-key' || result.status === 'unreachable' ? 'bad' : ''
+      list.append(item)
+    }
+    if (!list.children.length) return box
+    box.append(title, list)
+    return box
+  }
   // An older webview has no replaceChildren: setting the children is all this page needs
   const fill = (node, children) => {
     if (typeof node.replaceChildren === 'function') return node.replaceChildren(...children)
@@ -4186,10 +4268,10 @@ var configure_default = `<!doctype html>
         item.append(line('from', pair.from), line('to', pair.to))
         list.append(item)
       }
-      fill(box, [\`✅ يعمل. ردّ النموذج خلال \${answer.seconds} ثانية:\`, list])
+      fill(box, [\`✅ يعمل. ردّ النموذج خلال \${answer.seconds} ثانية:\`, list, sourceReport(answer.sources)])
     } else {
       box.className = 'result bad'
-      fill(box, [\`⚠️ \${answer.error}\`])
+      fill(box, [\`⚠️ \${answer.error}\`, answer.sources ? sourceReport(answer.sources) : ''])
     }
     update()
   })
