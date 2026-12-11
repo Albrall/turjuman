@@ -262,6 +262,9 @@ var normalize = (input) => {
     if (!["https:", "http:"].includes(fallbackUrl.protocol)) throw new ConfigError("رابط المزوّد الاحتياطي غير صحيح");
   }
   return {
+    // p: الذي اختاره المستخدم من صفحة الإعدادات (Gemini/OpenRouter/OpenAI/مخصص). لا يغيّر أي طلب، لكنه يبقي الصفحة
+    // على المزوّد نفسه بعد الحفظ — بدونه تُفتح الصفحة على «مخصص» لأن الحفظ يعيد الإعدادات مقروءة من جديد.
+    p: ["gemini", "openrouter", "openai", "custom"].includes(String(input.p || "")) ? String(input.p) : "",
     b: base,
     k: key,
     m: model,
@@ -2772,7 +2775,7 @@ var packNotice = (result) => {
 };
 
 // lib/app.mjs
-var VERSION = "0.9.9.1";
+var VERSION = "0.9.9.2";
 var CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS" };
 var VTT = "text/vtt; charset=utf-8";
 var HEADER = "WEBVTT\n\n";
@@ -3949,6 +3952,14 @@ var configure_default = `<!doctype html>
   }
 
   const provider = () => document.querySelector('input[name=provider]:checked').value
+  // Which provider a saved form belongs to when it does not say: the addresses are the providers' own
+  const providerFromAddress = saved => {
+    const address = String(saved?.b || '')
+    if (/api\\.openai\\.com/.test(address)) return 'openai'
+    if (/openrouter\\.ai/.test(address)) return 'openrouter'
+    if (/generativelanguage\\.googleapis\\.com/.test(address)) return 'gemini'
+    return ''
+  }
   const number = (id, fallback) => ($(id).value.trim() === '' || Number.isNaN(+$(id).value) ? fallback : +$(id).value)
 
   // OpenAI complimentary daily tokens (data-sharing programme): the models in the dropdown above.
@@ -4310,6 +4321,10 @@ var configure_default = `<!doctype html>
     const queryId = query.get('s')
     let saved = null
     let fromServer = false
+    // The address bar itself is a saved link (…/<id>/configure or …/<id>/manifest.json pasted): show its box at once
+    if (!last || last === 'configure' || last === 'manifest.json') {
+      if (SAVED_PATH(segment)) savedId = segment
+    }
     if (SAVED_PATH(queryId)) savedId = queryId
     if (last === 'edit' && SAVED_PATH(segment)) savedId = segment
     if (savedId) {
@@ -4351,7 +4366,8 @@ var configure_default = `<!doctype html>
       } catch {}
     }
     if (!saved || typeof saved !== 'object') return usePreset('gemini')
-    const name = PRESETS[saved.p] ? saved.p : 'custom'
+    // The provider is read from 'p', or from the address when an older link has no 'p' in it
+    const name = PRESETS[saved.p] ? saved.p : providerFromAddress(saved) || 'custom'
     document.querySelector(\`input[name=provider][value=\${name}]\`).checked = true
     for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ex', 'ex']]) {
       if (saved[key] !== undefined) $(id).value = saved[key]
@@ -4360,6 +4376,7 @@ var configure_default = `<!doctype html>
     showPreset(name)
     // The form as the saved link has it: from now on any difference is an unsaved change
     if (fromServer) savedHash = JSON.stringify(settings())
+    if (fromServer) paintSaved()
   }
   // Saved without script (the form posted itself): the same box as a script save, filled from the id in the address
   const savedReturn = new URLSearchParams(location.search).get('saved')
