@@ -213,7 +213,8 @@
       <p>* الفيديو يُقاس بالدقيقة لا بالحلقة، لأن الحلقة تتفاوت: أنمي 22 دقيقة، دراما 45، فيلم ~100. التقدير مبني على <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b> (دخل + خرج) بمعدل ~13 سطر ترجمة في الدقيقة، مع قراءة الأسماء وملاحظات المترجم مفعّلتين؛ الحلقة 22 دقيقة ≈ ٦١ ألف توكن، والفيلم 100 دقيقة ≈ ١٩٤ ألف. إعادة المحاولات وحوار أكثف يرفعان الرقم، وإطفاء «ملاحظات المترجم» يخفضه. رقمك الفعلي يظهر في <b>تقرير هذا الشهر</b> بالأسفل، ويُحسب بالدقائق أيضًا.</p>
       <p>⚠️ البيانات المشاركة قد تُستخدم لتحسين النماذج وتدريبها — لا تشارك بيانات حساسة. الطلب الذي يتجاوز حصة اليوم يُدفع كاملًا بسعر الموديل العادي، والحصة لا تشمل الموديلات المعدّلة (fine-tuned).</p>
     </div>
-    <p class="hint" style="margin:12px 0 0">إعداداتك تُحفظ في هذا المتصفح فقط، لتجدها كما تركتها حين تعود. <a href="#" id="forget">مسح المحفوظ</a></p>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="nokeep"><span>لا تحفظ المفتاح في هذا المتصفح<small>إعداداتك تُحفظ في هذا المتصفح لتجدها كما تركتها حين تعود. مع هذا الخيار يُحفظ كل شيء عدا مفتاح API: تكتبه من جديد حين تعود.</small></span></label>
+    <p class="hint" style="margin:6px 0 0"><a href="#" id="forget">مسح كل المحفوظ في هذا المتصفح</a></p>
   </section>
 
   <section>
@@ -227,9 +228,16 @@
       </select>
     </div>
     <label class="check"><input type="checkbox" id="any" checked><span>إن لم توجد، ترجم من أي لغة متاحة</span></label>
-    <label class="check"><input type="checkbox" id="warm" checked><span>ابدأ الترجمة فور جلب قائمة الترجمات<small>تجهز أسرع، وتستهلك من مفتاحك مع كل فيديو تُجلب ترجماته.</small></span></label>
+    <div class="field">
+      <label for="start">متى تبدأ الترجمة؟</label>
+      <select id="start">
+        <option value="on-pick">عند اختيار الترجمة فقط — لا تُصرف توكنز على شيء لم تطلبه</option>
+        <option value="warm">فور فتح قائمة الترجمات — تجهز أسرع</option>
+        <option value="warm-twice" selected>مع القائمة، ولا تُسلَّم إلا بعد اختيار ثانٍ (الافتراضي)</option>
+      </select>
+      <p class="hint" style="margin:6px 0 0">المشغّل ينزّل الترجمات من نفسه أحيانًا ليعرف توقيتها: الخيار الأول يمنع صرف رصيدك على ذلك، والثاني يبدأ الترجمة أول ما تُفتح القائمة، والثالث (الافتراضي) يجمع بينهما — تبدأ مع القائمة، لكن أول اختيار يعرض سطرًا يطلب اختيارًا ثانيًا قبل التسليم.</p>
+    </div>
     <label class="check"><input type="checkbox" id="pn" checked><span>ترجم الحلقة الجاية وأنت تشوف<small>للمسلسلات فقط: تبدأ بعد انتهاء الحالية، وتستمر في الخلفية بتوكنزك كما لو اخترتها. أوقفها تُوفّر، أو موجودة بالكامل إن كنت تتابع حلقات ظهرًا.</small></span></label>
-    <label class="check"><input type="checkbox" id="cf" checked><span>لا تبدأ الترجمة إلا بعد اختيارها مرتين<small>المشغّل ينزّل الترجمات من نفسه أحيانًا. بهذا الخيار، أول اختيار يُظهر سطرًا يطلب اختيارها مرة ثانية، والترجمة تبدأ عند الثانية، فلا يُصرف من رصيدك شيء لم تطلبه.</small></span></label>
     <label class="check"><input type="checkbox" id="nm" checked><span>اقرأ الترجمة كاملة أولاً لمعرفة الأسماء والمصطلحات<small>الأسماء تُكتب بنطقها ولا تُترجم («Hope» تبقى «هوب» لا «أمل»)، وبالرسم نفسه من أول الفيلم لآخره. طلب إضافي واحد لكل فيديو.</small></span></label>
     <label class="check"><input type="checkbox" id="nt" checked><span>ملاحظات المترجم<small>شرح قصير فوق الشاشة لنكتة أو مصطلح ياباني ما يتترجم، مثل ترجمات الفانز — بحد أقصى ثلاث ملاحظات للحلقة. طلب إضافي واحد لكل فيديو.</small></span></label>
     <label class="check"><input type="checkbox" id="sdh" checked><span>احذف وصف الأصوات مثل [موسيقى] و(تنهّد)</span></label>
@@ -264,6 +272,8 @@
     <div class="grid">
       <div class="field"><label for="sd">مفتاح SubDL <small>(مجاني: <a href="https://subdl.com/account" target="_blank" rel="noopener">subdl.com/account</a>)</small></label><input id="sd" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
       <div class="field"><label for="jm">مفتاح Jimaku <small>(مجاني: <a href="https://jimaku.cc/account" target="_blank" rel="noopener">jimaku.cc/account</a>)</small></label><input id="jm" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
+      <div class="field"><label for="ss">مفتاح SubSource <small>(مجاني: <a href="https://subsource.net/dashboard/api" target="_blank" rel="noopener">subsource.net/dashboard/api</a> — أرشيف Subscene)</small></label><input id="ss" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
+      <div class="field"><label for="wy">مفتاح Wyzie Subs <small>(مجاني: <a href="https://sub.wyzie.io/redeem" target="_blank" rel="noopener">sub.wyzie.io/redeem</a> — 14 مصدرًا بمفتاح واحد)</small></label><input id="wy" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
       <div class="field"><label for="ex">رابط أوكستندد/بوب كورن نوتس <small>(مفتاح غير مطلوب، افتراضيًا الرابط الرسمي)</small></label><input id="ex" type="url" dir="ltr" placeholder="https://popcorn-notes.lsoares.workers.dev"></div>
     </div>
     <p class="hint" style="margin:10px 0 0">الأنمي: ترجمان صار يفهم معرّفات كتالوجات الأنمي (Kitsu وMyAnimeList وAniList) إلى جانب tt<imdb>، فأي أنمي تنزله من أي كتالوج تطلع له ترجمات بعد.</p>
@@ -280,6 +290,7 @@
       <button type="button" class="primary" id="save">💾 حفظ الإعدادات ورابط قصير</button>
     </div>
     <div class="saved" id="saved" role="status" aria-live="polite" hidden></div>
+    <ul class="status" id="numbers" aria-live="polite" hidden></ul>
     <div class="result" id="result" aria-live="polite" hidden></div>
     <div class="link">
       <div class="field" style="margin-bottom:8px">
@@ -291,6 +302,7 @@
         <a class="button" id="install">تثبيت في Stremio</a>
         <a class="button" id="web" target="_blank" rel="noopener">Stremio Web ↗</a>
         <a class="button" id="report" target="_blank" rel="noopener">تقرير هذا الشهر</a>
+        <button type="button" id="retranslate" title="ترجمة محفوظة سابقة تُترك، ويبدأ هذا الرابط ترجمة جديدة من الصفر">🔄 أعد الترجمة من جديد</button>
       </div>
       <p class="hint" style="margin:12px 0 0"><b>في Nuvio:</b> انسخ الرابط، ثم في صفحة الإضافات (Addons) ألصقه في خانة Addon URL واضغط Install Addon للتثبيت. الصق الرابط الذي ينسخه الزر، لا عنوان هذه الصفحة.</p>
       <p class="hint" style="margin:8px 0 0"><b>زر الإعدادات (⚙ Configure) في Nuvio:</b> من 0.9.9.0 صار المانيفست يعلن عنوان الإعدادات الخاص بهذه النسخة (<code dir="ltr">configurationUrl</code>)، فزر الإعدادات يفتح صفحة إعداداتك نفسها عبر <code dir="ltr">/&lt;id&gt;/configure</code> بدل صفحة فارغة. إن ظهرت لك صفحة بلا إعدادات فالأغلب أن نسخة Nuvio عندك تتجاهل configurationUrl وتفتح `/configure`: افتح صفحة الإعدادات في متصفّح جوالك مرة واحدة، واضغط <b>«حفظ»</b>؛ عندها يعرض لك هذا الصندوق رابط <b>«تعديل الرابط لاحقًا»</b> التي تعمل في أي متصفّح (وحتى بلا JavaScript).</p>
@@ -347,12 +359,25 @@
     }
   }
 
+  // One question instead of two checkboxes: when the translation starts. The two settings it stands for stay in the
+  // address exactly as they were (warm: start with the list · cf: hold until a second pick), so nothing else changes.
+  const startMode = () => $('start').value
+  const warmAndCf = () => startMode() === 'warm' ? { warm: 1, cf: 0 }
+    : startMode() === 'warm-twice' ? { warm: 1, cf: 1 }
+    : { warm: 0, cf: 0 }
+  const setStartMode = saved => {
+    const on = v => v === undefined ? true : Boolean(v)   // both default to on, as they always were
+    $('start').value = !on(saved.warm) ? 'on-pick' : on(saved.cf) ? 'warm-twice' : 'warm'
+  }
+
   const settings = () => ({
     p: provider(), b: $('base').value.trim().replace(/\/+$/, ''), k: $('key').value.trim(), m: $('model').value.trim(), r: $('effort').value,
-    src: $('src').value, any: +$('any').checked, warm: +$('warm').checked, pn: +$('pn').checked, cf: +$('cf').checked, sdh: +$('sdh').checked, nm: +$('nm').checked, gd: +$('gd').checked, pk: +$('pk').checked, nt: +$('nt').checked, na: +$('na').checked, ca: +$('ca').checked,
+    src: $('src').value, any: +$('any').checked, ...warmAndCf(), pn: +$('pn').checked, sdh: +$('sdh').checked, nm: +$('nm').checked, gd: +$('gd').checked, pk: +$('pk').checked, nt: +$('nt').checked, na: +$('na').checked, ca: +$('ca').checked,
     ...( $('fb').value.trim() ? { fb: $('fb').value.trim().replace(/\/+$/, ''), fk: $('fk').value.trim(), fm: $('fm').value.trim() } : {} ),
     ...( $('sd').value.trim() ? { sd: $('sd').value.trim() } : {} ),
     ...( $('jm').value.trim() ? { jm: $('jm').value.trim() } : {} ),
+    ...( $('ss').value.trim() ? { ss: $('ss').value.trim() } : {} ),
+    ...( $('wy').value.trim() ? { wy: $('wy').value.trim() } : {} ),
     ...( $('ex').value.trim() ? { ex: $('ex').value.trim().replace(/\/+$/, '') } : {} ),
     n: number('n', 2), wait: number('wait', 50), bs: number('bs', 80), cc: number('cc', 4),
   })
@@ -374,7 +399,14 @@
   // What was filled in stays in this browser (the key with it), so that changing one option later does not mean
   // typing everything again. It goes nowhere else: the server never sees it apart from the addon's address.
   const KEPT = 'tarjuman-settings'
-  const keep = current => { try { localStorage.setItem(KEPT, JSON.stringify(current)) } catch {} }
+  // The key can be kept out of this browser: everything else is still remembered, and the box says so when it comes back.
+  const NO_KEY = 'tarjuman-nokey'
+  const keepsKey = () => { try { return localStorage.getItem(NO_KEY) !== '1' } catch { return true } }
+  const setKeepsKey = value => { try { value ? localStorage.removeItem(NO_KEY) : localStorage.setItem(NO_KEY, '1') } catch {} }
+  const keep = current => {
+    const copy = keepsKey() ? current : { ...current, k: '' }
+    try { localStorage.setItem(KEPT, JSON.stringify(copy)) } catch {}
+  }
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEPT) || 'null') } catch { return null } }
 
   // ── the short link: saved on the server, editable later without reinstalling ──
@@ -382,6 +414,7 @@
   // browser too: coming back to this page offers the same link instead of a new one.
   let savedId = null        // the id of the saved link this browser is using, if any
   let savedHash = ''        // the form as it was when that link was saved or loaded: a difference means unsaved changes
+  let savedRt = 0           // the saved link's "translate again" counter: it is kept out of the form, so saving does not reset it
   const SHORT_ID = /^[A-Za-z0-9_-]{22}$/
   const SAVED_PATH = id => SHORT_ID.test(String(id || ''))
 
@@ -432,13 +465,13 @@
 
   // A browser with no script posts the form's own fields. They carry no names (the page works from ids), so they are
   // mirrored here into named hidden inputs: the same form then reaches /api/save, with or without the script.
-  const MIRROR_STRINGS = ['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex']
-  const MIRROR_FLAGS = ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']
-  const MIRROR_NUMBERS = ['n', 'wait', 'bs', 'cc']
+  const MIRROR_STRINGS = ['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ss', 'wy', 'ex']
+  const MIRROR_FLAGS = ['any', 'pn', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']
+  const MIRROR_NUMBERS = ['n', 'wait', 'bs', 'cc', 'rt']
   const mirror = () => {
     const form = $('form')
     const named = name => form.querySelector(`input[data-name="${name}"]`)
-    for (const name of [...MIRROR_STRINGS, ...MIRROR_NUMBERS, ...MIRROR_FLAGS, 'sid', 'p']) {
+    for (const name of [...MIRROR_STRINGS, ...MIRROR_NUMBERS, ...MIRROR_FLAGS, 'warm', 'cf', 'sid', 'p']) {
       let input = named(name)
       if (!input) {
         input = document.createElement('input')
@@ -448,7 +481,9 @@
         form.appendChild(input)
       }
       const value = name === 'p' ? provider()
+        : name === 'warm' || name === 'cf' ? String(warmAndCf()[name])
         : name === 'sid' ? (savedId || '')
+        : name === 'rt' ? (savedRt ? String(savedRt) : '')
         : MIRROR_FLAGS.includes(name) ? ($(name).checked ? '1' : '')
         : $(name).value
       input.value = value
@@ -458,7 +493,7 @@
   const update = () => {
     try { mirror() } catch {}
     const current = settings()
-    keep(savedId ? { ...current, sid: savedId } : current)
+    keep(savedId ? { ...current, sid: savedId, ...(savedRt ? { rt: savedRt } : {}) } : current)
     const missing = problem(current)
     // While the form still equals what was saved, the addon's address is the short one; a change makes it the long one
     const clean = isClean() && !missing
@@ -555,7 +590,7 @@
     const button = $('save')
     button.disabled = true
     button.textContent = '… جارٍ الحفظ'
-    const payload = { ...settings() }
+    const payload = { ...settings(), ...(savedRt ? { rt: savedRt } : {}) }
     if (savedId) payload.sid = savedId
     let answer
     try {
@@ -570,6 +605,7 @@
       savedHash = JSON.stringify(settings())
       paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وبعدها كل حفظ يحدّث نفس الرابط.')
       update()
+      paintNumbers()
       $('link').select()
     } else {
       const box = $('saved')
@@ -580,10 +616,42 @@
     }
   })
 
+  // Re-translating: keep the translation that is stored, and start a new one. The address carries a counter (rt), and
+  // everything a translation is keyed by includes it — so this link asks the model again instead of serving the old file.
+  // Nothing is deleted: the previous translation stays in the store, and the address without the counter still finds it.
+  $('retranslate').addEventListener('click', async () => {
+    const button = $('retranslate')
+    const next = { ...settings(), rt: (Number(savedRt) || 0) + 1 }
+    button.disabled = true
+    button.textContent = '… جارٍ البدء'
+    let answer
+    try {
+      answer = await (await fetch('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...next, ...(savedId ? { sid: savedId } : {}) }) })).json()
+    } catch {
+      answer = { ok: false, error: 'تعذّر الاتصال بخادم الإضافة.' }
+    }
+    button.textContent = '🔄 أعد الترجمة من جديد'
+    button.disabled = false
+    if (!answer.ok || !answer.id) {
+      const box = $('saved')
+      box.hidden = false
+      box.className = 'saved'
+      fill(box, [`⚠️ ${answer.error || 'تعذّر البدء.'}`])
+      setTimeout(() => { box.hidden = true }, 6000)
+      return
+    }
+    savedId = answer.id
+    savedRt = next.rt
+    savedHash = JSON.stringify(settings())   // the form is unchanged: the address shown is the short link, now on a new round
+    paintSaved(`🔄 صار رابطك يبدأ ترجمة جديدة (الجولة ${savedRt}). الترجمة القديمة باقية في المخزن ولم تُحذف، وهذا الرابط نفسه هو الذي يطلب الجديدة — ثبّته كما هو.`)
+    update()
+    $('link').select()
+  })
+
   const line = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content })
 
   // What the test found in the subtitle sources: one line each, with what to do about a bad key or an unreachable address
-  const SOURCE_NAMES = { source: 'مصدر الترجمات الأساسي (OpenSubtitles)', subdl: 'SubDL', jimaku: 'Jimaku', popcorn: 'أوكستندد / Popcorn Notes' }
+  const SOURCE_NAMES = { source: 'مصدر الترجمات الأساسي (OpenSubtitles)', subdl: 'SubDL', jimaku: 'Jimaku', subsource: 'SubSource', wyzie: 'Wyzie Subs', popcorn: 'أوكستندد / Popcorn Notes' }
   const sourceReport = results => {
     const box = document.createElement('div')
     box.className = 'sources'
@@ -652,6 +720,25 @@
     update()
   })
 
+  // Three numbers, no page to open: this month's tokens, how many translations were served from the store instead of
+  // being paid for again, and what the provider said last time it failed. Unknown (no storage yet) reads as zeros.
+  const paintNumbers = async () => {
+    const segment = savedId || ''
+    if (!segment) { $('numbers').hidden = true; return }
+    try {
+      const answer = await (await fetch(`/api/numbers?segment=${encodeURIComponent(segment)}`)).json()
+      if (!answer.ok) { $('numbers').hidden = true; return }
+      const item = content => Object.assign(document.createElement('li'), { textContent: content })
+      const month = new Intl.DateTimeFormat('ar', { month: 'long' }).format(new Date())
+      fill($('numbers'), [
+        item(`🔢 التوكنز هذا الشهر (${month}): ${Number(answer.tokens || 0).toLocaleString('ar-u-nu-arab')}`),
+        item(`♻️ ترجمات خُدمت من الحفظ: ${Number(answer.saved || 0).toLocaleString('ar-u-nu-arab')} من ${Number(answer.translations || 0).toLocaleString('ar-u-nu-arab')}`),
+        item(answer.lastError ? `⚠️ آخر خطأ من المزوّد: ${answer.lastError}` : '✅ لا خطأ مسجّل من المزوّد'),
+      ])
+      $('numbers').hidden = false
+    } catch { $('numbers').hidden = true }
+  }
+
   // What this server can do: keep finished translations, and reach the subtitles source
   fetch('/api/status').then(response => response.json()).then(status => {
     const item = (good, message) => Object.assign(document.createElement('li'), { className: good ? '' : 'bad', textContent: `${good ? '✅' : '⚠️'} ${message}` })
@@ -674,8 +761,8 @@
     for (const [key, value] of query) {
       if (key === 'p') form.p = value
       else if (flags[key]) form[key] = value ? 1 : 0
-      else if (['n', 'wait', 'bs', 'cc'].includes(key)) form[key] = Number(value)
-      else if (['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex', 'sid'].includes(key)) form[key] = String(value)
+      else if (['n', 'wait', 'bs', 'cc', 'rt'].includes(key)) form[key] = Number(value)
+      else if (['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ss', 'wy', 'ex', 'sid'].includes(key)) form[key] = String(value)
     }
     return form.p || form.m ? form : null
   }
@@ -713,6 +800,7 @@
         else try { saved = decode(part) } catch {}
       }
     }
+    $('nokeep').checked = !keepsKey()
     if (!saved) {
       const remembered = kept()
       if (remembered && typeof remembered === 'object') {
@@ -734,12 +822,15 @@
     // The provider is read from 'p', or from the address when an older link has no 'p' in it
     const name = PRESETS[saved.p] ? saved.p : providerFromAddress(saved) || 'custom'
     document.querySelector(`input[name=provider][value=${name}]`).checked = true
-    for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ex', 'ex']]) {
+    for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ss', 'ss'], ['wy', 'wy'], ['ex', 'ex']]) {
       if (saved[key] !== undefined) $(id).value = saved[key]
     }
-    for (const id of ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']) if (saved[id] !== undefined) $(id).checked = Boolean(saved[id])
+    for (const id of ['any', 'pn', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']) if (saved[id] !== undefined) $(id).checked = Boolean(saved[id])
+    setStartMode(saved)
     showPreset(name)
-    // The form as the saved link has it: from now on any difference is an unsaved change
+    savedRt = Number(saved.rt) || 0
+    // The form as the saved link has it: from now on any difference is an unsaved change (the counter is not a field:
+    // a save keeps it, and only the «أعد الترجمة» button raises it)
     if (fromServer) savedHash = JSON.stringify(settings())
     if (fromServer) paintSaved()
   }
@@ -752,8 +843,13 @@
     paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وكل حفظ بعده يحدّث نفس الرابط.')
     update()
   }
-  boot()
+  boot().then(paintNumbers, () => {})
 
+  $('nokeep').addEventListener('change', () => {
+    setKeepsKey(!$('nokeep').checked)
+    keep({ ...settings(), ...(savedId ? { sid: savedId } : {}) })
+    if (!keepsKey()) $('key').value = ''
+  })
   $('forget').addEventListener('click', event => {
     event.preventDefault()
     try { localStorage.removeItem(KEPT) } catch {}

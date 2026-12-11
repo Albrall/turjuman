@@ -289,6 +289,12 @@ var normalize = (input) => {
     // مفاتيح مصادر الترجمة الإضافية (فكرة 25) — كل مستخدم يدخل مفاتيحه؛ بغيابها المزود يُتخطى صامتًا
     sd: String(input.sd || "").trim().slice(0, 120),
     jm: String(input.jm || "").trim().slice(0, 120),
+    // SubSource (مفتاح مجاني: 60/دقيقة، 7200/يوم) وWyzie Subs (مجمع 14 مصدرًا، 1000 طلب يوميًا) — مفتاح المستخدم
+    ss: String(input.ss || "").trim().slice(0, 120),
+    wy: String(input.wy || "").trim().slice(0, 120),
+    // rt: عدّاد «أعد الترجمة» — كل زيادة تُنتج مفتاحًا جديدًا فلا تُخدَم الترجمة القديمة المحفوظة (افتراضيًا صفر،
+    // ومن لا يعرف الحقل تبقى مفاتيحه كما هي حرفيًا فلا تُهدر ترجماته المحفوظة)
+    rt: number(input.rt, 0, 0, 999),
     n: number(input.n, 2, 1, 3),
     wait: number(input.wait, 50, 0, 120),
     bs: number(input.bs, 80, 5, 200),
@@ -419,7 +425,51 @@ var readLimited = async (response, max2 = MAX_SUBTITLE_BYTES) => {
   }
   return out;
 };
+var LEGACY = ["windows-1256", "windows-1252", "iso-8859-1"];
+var utf8 = new TextDecoder("utf-8");
+var strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+var utf16 = (decoder) => new TextDecoder(decoder, { fatal: false });
+var badness = (text2) => {
+  let score = 0;
+  for (let i = 0; i < text2.length; i++) {
+    const code = text2.charCodeAt(i);
+    if (code === 65533) score += 4;
+    else if (code >= 128 && code <= 159) score += 2;
+    else if (code === 0) score += 8;
+  }
+  return score;
+};
+var decodeSubtitle = (bytes) => {
+  const buffer = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (buffer.length >= 3 && buffer[0] === 239 && buffer[1] === 187 && buffer[2] === 191) return strict(buffer.subarray(3), "utf-8");
+  if (buffer.length >= 2 && buffer[0] === 255 && buffer[1] === 254) return utf16("utf-16le").decode(buffer.subarray(2));
+  if (buffer.length >= 2 && buffer[0] === 254 && buffer[1] === 255) return utf16("utf-16be").decode(buffer.subarray(2));
+  try {
+    return strictUtf8.decode(buffer);
+  } catch {
+  }
+  let best = { text: utf8.decode(buffer), score: Infinity };
+  for (const encoding of LEGACY) {
+    let text2;
+    try {
+      text2 = new TextDecoder(encoding).decode(buffer);
+    } catch {
+      continue;
+    }
+    const score = badness(text2);
+    if (score < best.score) best = { text: text2, score };
+  }
+  return best.text;
+};
+var strict = (buffer, encoding) => {
+  try {
+    return new TextDecoder(encoding, { fatal: true }).decode(buffer);
+  } catch {
+    return utf8.decode(buffer);
+  }
+};
 var readTextLimited = async (response, max2 = MAX_SUBTITLE_BYTES) => new TextDecoder("utf-8").decode(await readLimited(response, max2));
+var readSubtitleLimited = async (response, max2 = MAX_SUBTITLE_BYTES) => decodeSubtitle(await readLimited(response, max2));
 
 // lib/sources.mjs
 var AGENT = { "user-agent": "tarjuman-addon/0.2" };
@@ -427,13 +477,15 @@ var sourceSettings = (env) => ({
   source: (env("SUBS_SOURCE") || "https://opensubtitles-v3.strem.io").replace(/\/+$/, ""),
   meta: (env("META_SOURCE") || "https://v3-cinemeta.strem.io").replace(/\/+$/, ""),
   // المضيفات المسموحة بتنزيل ترجمات منها: Stremio/OpenSubtitles و SubDL و Jimaku (فكرة 25). العنوان يمر داخل رابط المستخدم، فالتقييد مهم.
-  allow: new RegExp(env("SUBS_ALLOW") || "^https://([a-z0-9-]+\\.)*(strem\\.io|subdl\\.com|jimaku\\.cc|lsoares\\.workers\\.dev)/", "i"),
+  allow: new RegExp(env("SUBS_ALLOW") || "^https://([a-z0-9-]+\\.)*(strem\\.io|subdl\\.com|jimaku\\.cc|subsource\\.net|wyzie\\.io|lsoares\\.workers\\.dev)/", "i"),
   kitsu: env("KITSU_URL") || "",
   anilist: env("ANILIST_URL") || "",
   subdl: env("SUBDL_URL") || "",
   subdlDl: env("SUBDL_DL_URL") || "",
   jimaku: env("JIMAKU_URL") || "",
   popcorn: env("POPCORN_URL") || "",
+  subsource: env("SUBSOURCE_URL") || "",
+  wyzie: env("WYZIE_URL") || "",
   extraMs: Math.max(500, Math.min(8e3, Number(env("EXTRA_TIMEOUT_MS")) || 3e3))
 });
 var getJson = async (url, timeoutMs) => {
@@ -471,7 +523,8 @@ var rank = (subtitles, filename = "") => {
   const cinema = CAM.test(spaced(filename));
   return subtitles.map((sub, order) => {
     const name = `${sub.movieReleaseName || ""} ${sub.subtitleFileName || ""}`;
-    let score = sub.m === "h" ? 100 : 0;
+    let score = sub.m === "h" || sub.hash ? 100 : 0;
+    if (sub.score) score += Math.min(40, Math.round(sub.score / 5));
     if (mine.size) score += [...words(name)].filter((word) => mine.has(word)).length;
     if (CAM.test(spaced(name)) && !cinema) score -= 20;
     return { sub, score, order };
@@ -621,6 +674,78 @@ var seriesNames = async (ref, sources, store, url = "") => {
   if (store.putNames) await store.putNames(key, { names }).catch(() => {
   });
   return names.length ? names : null;
+};
+var MAX_TERMS = 30;
+var SENT_TERMS = 10;
+var mergeTerms = (prev, incoming, now = Date.now()) => {
+  const kept = /* @__PURE__ */ new Map();
+  for (const entry of Array.isArray(prev?.terms) ? prev.terms : []) {
+    const term = String(entry?.term || "").trim();
+    const arabic = String(entry?.arabic || "").trim();
+    if (!term || !arabic) continue;
+    kept.set(term.toLowerCase(), { term, arabic, uses: Math.max(0, Number(entry.uses) || 0), last: Number(entry.last) || 0 });
+  }
+  for (const entry of Array.isArray(incoming) ? incoming : []) {
+    const term = String(entry?.term || "").trim();
+    const arabic = String(entry?.arabic || "").trim();
+    if (!term || !arabic) continue;
+    const key = term.toLowerCase();
+    const known = kept.get(key);
+    if (known) {
+      known.uses += 1;
+      known.last = now;
+      continue;
+    }
+    kept.set(key, { term, arabic, uses: 1, last: now });
+  }
+  let terms = [...kept.values()];
+  terms.sort((a, b) => b.uses - a.uses || b.last - a.last);
+  if (terms.length > MAX_TERMS) {
+    const fresh = new Set((Array.isArray(incoming) ? incoming : []).map((entry) => String(entry?.term || "").trim().toLowerCase()));
+    const arrivals = terms.filter((entry) => fresh.has(entry.term.toLowerCase()));
+    const others = terms.filter((entry) => !fresh.has(entry.term.toLowerCase()));
+    terms = [...arrivals, ...others].slice(0, MAX_TERMS);
+    terms.sort((a, b) => b.uses - a.uses || b.last - a.last);
+  }
+  return { terms };
+};
+var termsFor = (stored, text2, at = Date.now()) => {
+  const hay = String(text2 || "").toLowerCase();
+  return (Array.isArray(stored?.terms) ? stored.terms : []).filter((entry) => hay.includes(String(entry.term || "").toLowerCase())).sort((a, b) => (Number(b.uses) || 0) - (Number(a.uses) || 0) || (Number(b.last) || 0) - (Number(a.last) || 0)).slice(0, SENT_TERMS).map(({ term, arabic }) => ({ term, arabic }));
+};
+var countTermUses = (stored, terms, now = Date.now()) => {
+  const wanted = new Set((Array.isArray(terms) ? terms : []).map((term) => String(term || "").toLowerCase()));
+  for (const entry of Array.isArray(stored?.terms) ? stored.terms : []) {
+    if (!wanted.has(String(entry.term || "").toLowerCase())) continue;
+    entry.uses = (Number(entry.uses) || 0) + 1;
+    entry.last = now;
+  }
+  return stored;
+};
+var WORK_KEY = (ref) => {
+  const expected = parseVideoId(ref?.i);
+  return expected?.imdb || String(ref?.i || "").replace(/:/g, "_");
+};
+var workTerms = async (ref, store) => {
+  if (!store?.getTerms || !ref) return null;
+  return store.getTerms(WORK_KEY(ref)).catch(() => null);
+};
+var learnWorkTerms = async (ref, entries, store) => {
+  if (!store?.getTerms || !store?.putTerms || !ref) return 0;
+  const key = WORK_KEY(ref);
+  const kept = await store.getTerms(key).catch(() => null);
+  const merged = mergeTerms(kept, entries);
+  await store.putTerms(key, merged).catch(() => {
+  });
+  return merged.terms.length;
+};
+var useWorkTerms = async (ref, terms, store) => {
+  if (!store?.getTerms || !store?.putTerms || !ref || !terms?.length) return;
+  const key = WORK_KEY(ref);
+  const kept = await store.getTerms(key).catch(() => null);
+  if (!kept?.terms?.length) return;
+  await store.putTerms(key, countTermUses(kept, terms)).catch(() => {
+  });
 };
 var learnSeriesNames = async (key, entries, store) => {
   if (!store.getNames || !store.putNames) return 0;
@@ -889,6 +1014,29 @@ var NOTE = /[\u266A\u266B\u266C]/;
 var isSongCue = (text2) => NOTE.test(String(text2));
 var AD = /(www\.[a-z0-9-]+\.[a-z]{2,}|https?:\/\/|opensubtitles|osdb\.link|subtitles? by |subtitles downloaded|sync(?:ed|hronized)?,? (?:and|&) correct|advertise your product|become a? ?vip|rate this subtitle)/i;
 var STYLE_CODE = /\{\\[^}]*\}/g;
+var ASS_TAG = /\{\\(an|pos|move)\(?([^}]*)\)?\}/gi;
+var NUMERIC = /^\d+(?:\.\d+)?$/;
+var assPlacement = (name, args) => {
+  const value = String(args || "").trim().replace(/\)+$/, "").trim();
+  if (name === "an") {
+    if (!NUMERIC.test(value)) return "";
+    const n = Number(value);
+    return n === 7 || n === 8 || n === 9 ? "top" : n === 1 || n === 2 || n === 3 ? "bottom" : "";
+  }
+  const parts = value.split(",").map((part) => part.trim());
+  if (parts.length < 2 || !NUMERIC.test(parts[0]) || !NUMERIC.test(parts[1])) return "";
+  const y = Number(parts[1]);
+  if (y >= 0 && y <= 1) return y < 0.4 ? "top" : y > 0.6 ? "bottom" : "";
+  if (y > 1 && y <= 2160) return y < 540 ? "top" : y > 1080 ? "bottom" : "";
+  return "";
+};
+var assPlacementOf = (text2) => {
+  for (const match of String(text2).matchAll(ASS_TAG)) {
+    const where = assPlacement(String(match[1]).toLowerCase(), match[2]);
+    if (where) return where;
+  }
+  return "";
+};
 var TAG = /<\/?([a-zA-Z][\w.]*)[^>]*>/g;
 var BASIC_TAG = /^[ibu]$/i;
 var TAG_ATTRIBUTES = /\s[^>]*(?=>)/;
@@ -919,6 +1067,7 @@ var tidy = (cues, { dropSounds = true } = {}) => {
   const kept = [];
   for (const cue of cues) {
     let text2 = cue.text;
+    const place = text2.includes("{\\") ? assPlacementOf(text2) : "";
     if (text2.includes("{")) text2 = text2.replace(STYLE_CODE, "");
     if (text2.includes("<")) text2 = text2.replace(TAG, keepBasicTags);
     if (text2.includes("-->")) text2 = text2.replaceAll("-->", "→");
@@ -934,7 +1083,7 @@ ${line}` : line;
       text2 = tidyLine(text2, dropSounds);
       if (text2 && signsOnly(text2)) text2 = "";
     }
-    if (text2 && !AD.test(text2)) kept.push({ start: cue.start, end: cue.end, text: text2 });
+    if (text2 && !AD.test(text2)) kept.push({ start: cue.start, end: cue.end, text: text2, ...place === "top" ? { top: true } : {} });
   }
   return kept;
 };
@@ -1154,7 +1303,7 @@ var fill = (board, batchSize) => {
   board.queue = makeBatches(board.cues, waiting, batchSize).map((lines) => ({ lines, attempt: 1, refused: 0, notBefore: 0 }));
   if (board.brief === void 0 && board.queue.length) board.queue.unshift({ brief: true, attempt: 1, refused: 0, notBefore: 0 });
 };
-var createBoard = ({ key, cues, out, from, about, batchSize, wantBrief = false, brief, asWritten, seriesNames: seriesNames2, learnNames, wantNotes = false }) => {
+var createBoard = ({ key, cues, out, from, about, batchSize, wantBrief = false, brief, asWritten, seriesNames: seriesNames2, learnNames, wantNotes = false, workTerms: workTerms2 = null, learnTerms = null, useTerms = null }) => {
   const board = {
     key,
     cues,
@@ -1205,6 +1354,12 @@ var createBoard = ({ key, cues, out, from, about, batchSize, wantBrief = false, 
     learned: [],
     // spellings this brief chose, to hand back to the store
     learnNames: typeof learnNames === "function" ? learnNames : null,
+    workTerms: workTerms2?.terms?.length ? workTerms2 : null,
+    // the work's kept terms: sent only where they occur
+    learnTerms: typeof learnTerms === "function" ? learnTerms : null,
+    // a brief's new terms, kept for the next episode
+    useTerms: typeof useTerms === "function" ? useTerms : null,
+    // the kept terms a request actually sent
     startedAt: Date.now(),
     finishedAt: 0
   };
@@ -1350,9 +1505,13 @@ var ask = async (board, indexes, llm, signal, attempt, bare = false) => {
 ${Object.values(request.lines).join("\n")}
 ${request.context_after.join("\n")}`.toLowerCase();
     names = board.brief.names.filter((entry) => occurs(here, entry.name.toLowerCase()));
-    const terms = board.brief.terms.filter((entry) => occurs(here, entry.term.toLowerCase()));
+    const kept = termsFor(board.workTerms, here);
+    const seen = new Set(kept.map((entry) => entry.term.toLowerCase()));
+    const terms = [...kept, ...board.brief.terms.filter((entry) => occurs(here, entry.term.toLowerCase()) && !seen.has(entry.term.toLowerCase()))];
     if (names.length) request.names = Object.fromEntries(names.map((entry) => [entry.name, entry.kind === "other" ? { arabic: entry.arabic } : { arabic: entry.arabic, is: entry.kind }]));
     if (terms.length) request.terms = Object.fromEntries(terms.map((entry) => [entry.term, entry.arabic]));
+    if (kept.length && board.useTerms) Promise.resolve().then(() => board.useTerms(kept.map((entry) => entry.term))).catch(() => {
+    });
     if (names.length && attempt > 1) request.note = 'These lines are asked for again. Check each name against "names" and write it letter for letter as given there.';
   }
   board.requests++;
@@ -1412,6 +1571,11 @@ var gather = (board, found) => {
     const learned = board.learned;
     board.learned = [];
     Promise.resolve().then(() => board.learnNames(learned)).catch(() => {
+    });
+  }
+  if (board.brief.terms.length && board.learnTerms) {
+    const terms = board.brief.terms.map(({ term, arabic }) => ({ term, arabic }));
+    Promise.resolve().then(() => board.learnTerms(terms)).catch(() => {
     });
   }
 };
@@ -2218,6 +2382,8 @@ var AGENT2 = { "user-agent": "tarjuman-addon/0.8" };
 var SUBDL_HOST = "api.subdl.com";
 var SUBDL_DL = "dl.subdl.com";
 var JIMAKU_HOST = "jimaku.cc";
+var SUBSOURCE_HOST = "api.subsource.net";
+var WYZIE_HOST = "sub.wyzie.io";
 var LANG2 = {
   en: "eng",
   fr: "fre",
@@ -2414,6 +2580,104 @@ var popcornNotesSearch = async ({ id, type, title, year, episode }, baseUrl, url
   }
   return out;
 });
+var subsourceApi = (urls) => {
+  const base = (urls.subsource || `https://${SUBSOURCE_HOST}`).replace(/\/+$/, "");
+  return /\/api\/v\d+$/.test(base) ? base : `${base}/api/v1`;
+};
+var subsourceSearch = async ({ id, type, title, year, episode, season: wantedSeason, lang }, apiKey, urls = {}) => {
+  const apiBase = subsourceApi(urls);
+  const key = `ss:${id}:${type}:${episode ?? ""}:${title ? `n:${title}` : "imdb"}:${apiKey.slice(-8)}`;
+  return cached(key, async () => {
+    const headers = { "x-api-key": apiKey };
+    let name = String(title || "").trim();
+    let releaseYear = Number(year) || 0;
+    const plainImdb = /^tt\d{5,10}/.exec(id)?.[0] || null;
+    if (!name) {
+      const meta = plainImdb ? await metaForImdb(type, plainImdb, urls).catch(() => null) : null;
+      if (!meta?.name) return [];
+      name = meta.name;
+      releaseYear = releaseYear || meta.year;
+    }
+    const found = await getJson2(`${apiBase}/movies/search?${new URLSearchParams({
+      searchType: "text",
+      q: [name, releaseYear || ""].filter(Boolean).join(" "),
+      limit: "10"
+    })}`, headers);
+    const rows = Array.isArray(found) ? found : found?.results || found?.data || [];
+    const wantType = type === "series" ? "tvseries" : "movie";
+    const norm = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const candidates = rows.filter((row) => {
+      const rowType = String(row?.type || "movie").toLowerCase();
+      if (wantType === "movie" ? rowType !== "movie" : rowType === "movie") return false;
+      const rowYear = Number(String(row?.releaseYear || row?.year || "").match(/\d{4}/)?.[0]) || 0;
+      if (releaseYear && rowYear && Math.abs(rowYear - releaseYear) > 1) return false;
+      return norm(row?.title).includes(norm(name).slice(0, 12)) || norm(name).includes(norm(row?.title).slice(0, 12));
+    });
+    const movie = candidates[0] || rows[0];
+    if (!movie) return [];
+    let movieId = movie?.movieId ?? movie?.id ?? null;
+    const seasons = Array.isArray(movie?.seasons) ? movie.seasons : [];
+    if (type === "series" && seasons.length && wantedSeason != null) {
+      const chosen = seasons.find((entry) => Number(entry?.season) === Number(wantedSeason)) || seasons[0];
+      movieId = chosen?.movieId ?? chosen?.id ?? movieId;
+    }
+    if (movieId == null) return [];
+    const langNames = { eng: "english", fre: "french", spa: "spanish", ger: "german", ita: "italian", por: "portuguese", pob: "portuguese", rus: "russian", tur: "turkish", dut: "dutch", pol: "polish", jpn: "japanese", kor: "korean", chi: "chinese", hin: "hindi", ara: "arabic" };
+    const params = new URLSearchParams({ movieId: String(movieId), limit: "50" });
+    const wantedLang = langNames[toLang3(lang)];
+    if (wantedLang) params.set("language", wantedLang);
+    const list = await getJson2(`${apiBase}/subtitles?${params}`, headers);
+    const subs = Array.isArray(list) ? list : list?.subtitles || list?.results || [];
+    const out = [];
+    for (const sub of subs) {
+      const subId = sub?.subtitleId ?? sub?.id ?? sub?.subId;
+      const lang2 = toLang3(sub?.language || sub?.lang);
+      if (subId == null || !lang2) continue;
+      const release = String(sub?.releaseInfo || sub?.release_info || sub?.release || sub?.name || "").slice(0, 200);
+      out.push({
+        url: `${apiBase}/subtitles/${encodeURIComponent(String(subId))}/download`,
+        lang: lang2,
+        movieReleaseName: release,
+        subtitleFileName: release
+      });
+    }
+    return out;
+  });
+};
+var WYZIE_LANG1 = { eng: "en", fre: "fr", spa: "es", ger: "de", ita: "it", por: "pt", pob: "pt-BR", rus: "ru", tur: "tr", dut: "nl", pol: "pl", jpn: "ja", kor: "ko", chi: "zh", hin: "hi", swe: "sv", dan: "da", nor: "no", fin: "fi", gre: "el", heb: "he", per: "fa", ind: "id", ara: "ar", cze: "cs", ukr: "uk", vie: "vi", tha: "th", hun: "hu", rum: "ro", bul: "bg", srp: "sr" };
+var wyzieSearch = async ({ id, type, episode, season, filename, lang }, apiKey, urls = {}) => {
+  const base = (urls.wyzie || `https://${WYZIE_HOST}`).replace(/\/+$/, "");
+  const key = `wy:${id}:${type}:${season ?? ""}:${episode ?? ""}:${lang}:${filename || ""}:${apiKey.slice(-8)}`;
+  return cached(key, async () => {
+    const plainImdb = /^tt\d{5,10}/.exec(id)?.[0];
+    if (!plainImdb) return [];
+    const params = new URLSearchParams({ id: plainImdb, key: apiKey, format: "srt,ass,ssa,vtt" });
+    const language = WYZIE_LANG1[lang];
+    if (language) params.set("language", language);
+    if (episode != null) {
+      params.set("season", String(season ?? 1));
+      params.set("episode", String(episode));
+    }
+    if (filename) params.set("video", filename);
+    const body = await getJson2(`${base}/search?${params}`, {});
+    const rows = Array.isArray(body) ? body : body?.subtitles || body?.results || [];
+    const out = [];
+    for (const row of rows) {
+      const url = String(row?.url || row?.download || "");
+      const code = toLang3(row?.language || row?.lang || "");
+      if (!/^https?:/i.test(url) || !code) continue;
+      out.push({
+        url,
+        lang: code,
+        movieReleaseName: String(row?.release || row?.fileName || "").slice(0, 200),
+        subtitleFileName: String(row?.fileName || "").slice(0, 200),
+        score: Number(row?.rank?.score) || 0,
+        hash: Boolean(row?.matchedRelease && filename && String(row.matchedRelease).includes(filename.replace(/\.[^.]+$/, "")))
+      });
+    }
+    return out;
+  });
+};
 var probeOne = async (what, run2) => {
   const started = Date.now();
   const seconds2 = () => +((Date.now() - started) / 1e3).toFixed(1);
@@ -2445,6 +2709,16 @@ var probeJimaku = (apiKey, urls = {}) => probeOne("jimaku", async () => {
   if (body?.error || body?.success === false) throw new Error(String(body?.error || "رفض المفتاح"));
   return Array.isArray(body) ? body : body?.entries || [];
 });
+var probeSubsource = (apiKey, urls = {}) => probeOne("subsource", async () => {
+  const apiBase = subsourceApi(urls);
+  const body = await getJson2(`${apiBase}/movies/search?${new URLSearchParams({ searchType: "text", q: "The Shawshank Redemption 1994", limit: "3" })}`, { "x-api-key": apiKey });
+  return Array.isArray(body) ? body : body?.results || body?.data || [];
+});
+var probeWyzie = (apiKey, urls = {}) => probeOne("wyzie", async () => {
+  const base = (urls.wyzie || `https://${WYZIE_HOST}`).replace(/\/+$/, "");
+  const body = await getJson2(`${base}/search?${new URLSearchParams({ id: "tt0111161", language: "en", key: apiKey })}`, {});
+  return Array.isArray(body) ? body : body?.subtitles || body?.results || [];
+});
 var probePopcorn = (baseUrl, urls = {}) => probeOne("popcorn", async () => {
   const base = (baseUrl || urls.popcorn || "https://popcorn-notes.lsoares.workers.dev").replace(/\/+$/, "");
   const body = await getJson2(`${base}/subtitles/movie/tt0111161.json`, {});
@@ -2460,19 +2734,27 @@ var probeSources = async (cfg, urls = {}) => {
   const jobs = [probeSourceAddress(urls.source || "https://opensubtitles-v3.strem.io")];
   const sd = String(cfg?.sd || "").trim();
   const jm = String(cfg?.jm || "").trim();
+  const ss = String(cfg?.ss || "").trim();
+  const wy = String(cfg?.wy || "").trim();
   const ex = String(cfg?.ex || "").trim();
   if (sd) jobs.push(probeSubdl(sd, urls));
   if (jm) jobs.push(probeJimaku(jm, urls));
+  if (ss) jobs.push(probeSubsource(ss, urls));
+  if (wy) jobs.push(probeWyzie(wy, urls));
   jobs.push(probePopcorn(ex, urls));
   return Promise.all(jobs);
 };
-var extraSubtitles = async ({ type, id, title, year, episode, empty = false }, cfg, urls = {}) => {
+var extraSubtitles = async ({ type, id, title, year, episode, filename = "", empty = false }, cfg, urls = {}) => {
   const sd = String(cfg?.sd || "").trim();
   const jm = String(cfg?.jm || "").trim();
+  const ss = String(cfg?.ss || "").trim();
+  const wy = String(cfg?.wy || "").trim();
   const pn = String(cfg?.ex || "").trim();
-  if (!sd && !jm && !pn) return [];
+  if (!sd && !jm && !ss && !wy && !pn) return [];
   const anime = parseAnimeId(id);
   const imdb = parseVideoId(id);
+  const season = imdb?.season ?? null;
+  const lang = cfg.src || "eng";
   let resolved = { title, year, episode: episode ?? imdb?.episode ?? null };
   if (anime) {
     const meta = await animeMeta(id, urls).catch(() => null);
@@ -2505,6 +2787,12 @@ var extraSubtitles = async ({ type, id, title, year, episode, empty = false }, c
       if (!anilistId) return [];
       return jimakuSearch({ episode: resolved.episode, anilistId }, jm, urls);
     })());
+  }
+  if (ss) {
+    jobs.push(subsourceSearch({ id, type, ...resolved, season, filename, lang }, ss, urls));
+  }
+  if (wy) {
+    jobs.push(wyzieSearch({ id, type, episode: resolved.episode, season, filename, lang }, wy, urls));
   }
   let popcornBase = pn || `https://popcorn-notes.lsoares.workers.dev`;
   if (!isPopcornUrlAllowed(popcornBase)) popcornBase = `https://popcorn-notes.lsoares.workers.dev`;
@@ -2563,7 +2851,7 @@ var unzipSubtitle = (buffer, preferLang3 = "") => {
     return langA - langB || rankA - rankB || a.localeCompare(b);
   })[0];
   if (!best) throw new Error("الحزمة ما تحتوي ملف ترجمة مدعوم");
-  return new TextDecoder("utf-8").decode(best[1]);
+  return decodeSubtitle(best[1]);
 };
 var fetchExtraSubtitle = async (url, cfg, settings, urls = {}) => {
   if (!settings.allow.test(url)) throw new Error("subtitle address not allowed");
@@ -2582,13 +2870,22 @@ var fetchExtraSubtitle = async (url, cfg, settings, urls = {}) => {
     const headers = String(cfg?.jm || "").trim() ? { authorization: String(cfg.jm).trim() } : {};
     const response2 = await safeFetch(url, { headers: { ...AGENT2, ...headers }, signal: AbortSignal.timeout(2e4) });
     if (!response2.ok) throw new Error(`${response2.status} from ${host}`);
-    const text3 = await readTextLimited(response2);
+    const text3 = await readSubtitleLimited(response2);
+    if (text3.length > 3e6) throw new Error("subtitle file too large");
+    return text3;
+  }
+  if (urls.subsource && url.startsWith(urls.subsource.replace(/\/+$/, "")) || host === SUBSOURCE_HOST || /(^|\.)subsource\.net$/.test(host)) {
+    const headers = String(cfg?.ss || "").trim() ? { "x-api-key": String(cfg.ss).trim() } : {};
+    const response2 = await safeFetch(url, { headers: { ...AGENT2, ...headers }, signal: AbortSignal.timeout(2e4) });
+    if (!response2.ok) throw new Error(`${response2.status} from ${host}`);
+    const buffer = await readLimited(response2, MAX_ZIP_BYTES);
+    const text3 = buffer[0] === 80 && buffer[1] === 75 ? unzipSubtitle(buffer) : decodeSubtitle(buffer);
     if (text3.length > 3e6) throw new Error("subtitle file too large");
     return text3;
   }
   const response = await safeFetch(url, { headers: AGENT2, signal: AbortSignal.timeout(2e4) });
   if (!response.ok) throw new Error(`${response.status} from ${host}`);
-  const text2 = await readTextLimited(response);
+  const text2 = await readSubtitleLimited(response);
   if (text2.length > 3e6) throw new Error("subtitle file too large");
   return text2;
 };
@@ -2775,7 +3072,7 @@ var packNotice = (result) => {
 };
 
 // lib/app.mjs
-var VERSION = "0.9.9.2";
+var VERSION = "0.9.10.0";
 var CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS" };
 var VTT = "text/vtt; charset=utf-8";
 var HEADER = "WEBVTT\n\n";
@@ -2831,12 +3128,13 @@ var ARABIC = /[\u0600-\u06FF]/;
 var render = (board) => {
   if (board.state === "done") {
     board.vtt ??= buildVtt([
-      ...board.cues.map((cue, i) => ({ start: cue.start, end: cue.end, text: board.out[i], rtl: ARABIC.test(board.out[i]) })),
+      // a line that was a sign at the top of the frame ({an8}) stays at the top once translated
+      ...board.cues.map((cue, i) => ({ start: cue.start, end: cue.end, text: board.out[i], rtl: ARABIC.test(board.out[i]), ...cue.top ? { top: true } : {} })),
       ...(board.notes ?? []).map((note) => ({ start: note.start, end: note.end, text: note.text, rtl: true, top: true }))
     ]);
     return { body: board.vtt, complete: true };
   }
-  const cues = board.cues.map((cue, i) => board.out[i] === void 0 ? cue : { start: cue.start, end: cue.end, text: board.out[i], rtl: ARABIC.test(board.out[i]) });
+  const cues = board.cues.map((cue, i) => board.out[i] === void 0 ? cue : { start: cue.start, end: cue.end, text: board.out[i], rtl: ARABIC.test(board.out[i]), ...cue.top ? { top: true } : {} });
   const percent = Math.floor(board.translated / board.cues.length * 100);
   const message = board.state === "failed" ? `⚠️ توقفت الترجمة عند ${percent}%: ${board.error}
 أعد اختيار الترجمة من القائمة للمحاولة من جديد` : `⏳ الترجمة العربية قيد التجهيز (${percent}%)
@@ -2849,7 +3147,7 @@ var render = (board) => {
 };
 var SAMPLE = ["Good evening, Hope. Sorry I'm late, the traffic was terrible.", "- Did you bring the keys?\n- I thought Hunter had them.", "Well, that's just great. Now what do we do, Mr. Stone?"];
 var ID = ID_OR_ANIME;
-var mergedSubtitles = async ({ type, rawId, rawExtra }, cfg, sources, log) => {
+var mergedSubtitles = async ({ type, rawId, rawExtra, filename = "" }, cfg, sources, log) => {
   let base = null;
   try {
     base = await listSubtitles({ type, rawId, rawExtra }, sources);
@@ -2862,7 +3160,7 @@ var mergedSubtitles = async ({ type, rawId, rawExtra }, cfg, sources, log) => {
   } catch {
   }
   const empty = !base || base.length === 0;
-  const extra = await extraSubtitles({ type, id, empty }, cfg, { kitsu: sources.kitsu || void 0, anilist: sources.anilist || void 0, subdl: sources.subdl || void 0, subdlDl: sources.subdlDl || void 0, jimaku: sources.jimaku || void 0, popcorn: sources.popcorn || void 0, meta: sources.meta || void 0, extraMs: sources.extraMs }).catch(() => []);
+  const extra = await extraSubtitles({ type, id, empty, filename }, cfg, { kitsu: sources.kitsu || void 0, anilist: sources.anilist || void 0, subdl: sources.subdl || void 0, subdlDl: sources.subdlDl || void 0, jimaku: sources.jimaku || void 0, popcorn: sources.popcorn || void 0, subsource: sources.subsource || void 0, wyzie: sources.wyzie || void 0, meta: sources.meta || void 0, extraMs: sources.extraMs }).catch(() => []);
   return { base, merged: [...base || [], ...extra] };
 };
 var fetchAnySubtitle = (url, cfg, sources) => fetchExtraSubtitle(url, cfg, sources, sources);
@@ -2919,6 +3217,8 @@ ${field("الجهد (r: low/minimal أو فارغ)", "r", cfg.r)}
 <h2>مصادر إضافية</h2>
 ${field("مفتاح SubDL", "sd", cfg.sd, "password")}
 ${field("مفتاح Jimaku", "jm", cfg.jm, "password")}
+${field("مفتاح SubSource", "ss", cfg.ss, "password")}
+${field("مفتاح Wyzie Subs", "wy", cfg.wy, "password")}
 ${field("رابط بوب كورن نوتس", "ex", cfg.ex)}
 <h2>ضبط الطلبات</h2>
 ${field("سطور لكل طلب (bs)", "bs", cfg.bs, "number")}
@@ -2969,12 +3269,12 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
     return json(200, { ok: true, settings: normalize(saved) }, { "cache-control": "no-store" });
   };
   const FLAGS = ["any", "warm", "pn", "cf", "sdh", "nm", "gd", "pk", "nt", "na", "ca"];
-  const STRINGS = ["b", "k", "m", "r", "src", "fb", "fk", "fm", "sd", "jm", "ex", "sid"];
+  const STRINGS = ["b", "k", "m", "r", "src", "fb", "fk", "fm", "sd", "jm", "ss", "wy", "ex", "sid"];
   const settingsFromForm = (params) => {
     const form = { p: params.get("p") || "custom" };
     for (const name of FLAGS) form[name] = params.get(name) ? 1 : 0;
     for (const name of STRINGS) form[name] = params.get(name) || "";
-    for (const name of ["n", "wait", "bs", "cc"]) form[name] = params.get(name) || void 0;
+    for (const name of ["n", "wait", "bs", "cc", "rt"]) form[name] = params.get(name) || void 0;
     return form;
   };
   const saveSettings = async (request) => {
@@ -3012,6 +3312,29 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
   };
   const backupFor = (cfg) => cfg.fb && cfg.fk && cfg.fm ? { baseUrl: cfg.fb, apiKey: cfg.fk, model: cfg.fm, effort: cfg.r, concurrency: 1 } : null;
   let reportQueue = Promise.resolve();
+  const lastFailures = /* @__PURE__ */ new Map();
+  const noteProviderError = async (cfg, message) => {
+    if (!message) return;
+    try {
+      const key = await cacheKey(["lasterr", new URL(cfg.b).host, cfg.m]);
+      lastFailures.set(key, String(message).slice(0, 160));
+      if (lastFailures.size > 50) lastFailures.delete(lastFailures.keys().next().value);
+      if (store.putProgress) await store.putProgress(`e:${key}`, { at: Date.now(), message: String(message).slice(0, 160) });
+    } catch {
+    }
+  };
+  const lastProviderError = async (cfg) => {
+    try {
+      const key = await cacheKey(["lasterr", new URL(cfg.b).host, cfg.m]);
+      if (store.getProgress) {
+        const kept = await store.getProgress(`e:${key}`).catch(() => null);
+        if (kept?.message) return kept.message;
+      }
+      return lastFailures.get(key) || "";
+    } catch {
+      return "";
+    }
+  };
   const reportAdd = (delta) => {
     if (!store.getReport || !store.putReport) return Promise.resolve();
     reportQueue = reportQueue.then(async () => {
@@ -3060,6 +3383,10 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
     const tokens = board.tokens ?? { p: 0, c: 0 };
     return reportAdd({ episodes: 1, [board.kind === "movie" ? "film" : "tv"]: 1, lines: board.cues.length, requests: board.requests, tokensP: tokens.p, tokensC: tokens.c, withUsage: tokens.p ? 1 : 0 });
   });
+  const workTermsOf = async (ref, cfg) => {
+    if (cfg.nt === false || !store.getTerms) return null;
+    return workTerms(ref, store);
+  };
   const dictionaryOf = async (ref, cfg, sources) => {
     if (!cfg.nm || ref?.t !== "series") return null;
     const expected = parseVideoId(ref.i);
@@ -3089,7 +3416,10 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
         asWritten: Array.isArray(saved.asWritten) ? saved.asWritten : [],
         seriesNames: dict2?.list,
         learnNames: dict2?.learn,
-        wantNotes: cfg.nt !== false
+        wantNotes: cfg.nt !== false,
+        workTerms: await workTermsOf(ref, cfg),
+        learnTerms: (terms) => learnWorkTerms(ref, terms, store),
+        useTerms: (terms) => useWorkTerms(ref, terms, store)
       });
       if (saved.tokens && typeof saved.tokens.p === "number") board2.tokens = saved.tokens;
       if (Array.isArray(saved.notes)) board2.notes = saved.notes.filter((note) => note && typeof note.start === "number" && typeof note.text === "string");
@@ -3109,12 +3439,25 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
     if (!cues.length) throw new Error("الترجمة الأصلية فارغة أو بصيغة غير مدعومة");
     if (cues.length > 8e3) throw new Error("الترجمة الأصلية أطول من المسموح");
     const dict = await dictionaryOf(ref, cfg, sources).catch(() => null);
-    const board = Object.assign(createBoard({ key, cues, from: languageName(ref.l), about, batchSize: cfg.bs, wantBrief: cfg.nm, seriesNames: dict?.list, learnNames: dict?.learn, wantNotes: cfg.nt !== false }), { savedAt: 0, savedCount: -1, savedBrief: false, kind: ref.t });
+    const board = Object.assign(createBoard({
+      key,
+      cues,
+      from: languageName(ref.l),
+      about,
+      batchSize: cfg.bs,
+      wantBrief: cfg.nm,
+      seriesNames: dict?.list,
+      learnNames: dict?.learn,
+      wantNotes: cfg.nt !== false,
+      workTerms: await workTermsOf(ref, cfg),
+      learnTerms: (terms) => learnWorkTerms(ref, terms, store),
+      useTerms: (terms) => useWorkTerms(ref, terms, store)
+    }), { savedAt: 0, savedCount: -1, savedBrief: false, kind: ref.t });
     if (limits.progressEveryMs) await onProgress(board, true).catch(() => {
     });
     return board;
   };
-  const keyOf = (cfg, ref) => cacheKey([ref.u, ref.i, new URL(cfg.b).host, cfg.m, cfg.sdh, cfg.nm, cfg.nt, cfg.pk !== false, PROMPT_VERSION]);
+  const keyOf = (cfg, ref) => cacheKey([ref.u, ref.i, new URL(cfg.b).host, cfg.m, cfg.sdh, cfg.nm, cfg.nt, cfg.pk !== false, PROMPT_VERSION, ...cfg.rt ? [cfg.rt] : []]);
   const ready = async (key) => {
     if (boards.get(key)?.state === "done") return true;
     try {
@@ -3249,10 +3592,10 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
     const extra = /^[A-Za-z0-9%&=._~!*'()+,;:@$-]*$/.test(rawExtra) ? rawExtra : "";
     const sources = sourceSettings(env);
     const origin = originOf(request, env);
-    const { base, merged } = await mergedSubtitles({ type, rawId: encodeURIComponent(id), rawExtra: extra }, cfg, sources, platform.log);
+    const filename = new URLSearchParams(extra).get("filename") || "";
+    const { base, merged } = await mergedSubtitles({ type, rawId: encodeURIComponent(id), rawExtra: extra, filename }, cfg, sources, platform.log);
     if (!base && !isAnimeId(id) && !merged.length) return noticeList(origin, "no-arabic");
     const all = merged;
-    const filename = new URLSearchParams(extra).get("filename") || "";
     const arabic = all.filter((sub) => sub.lang === "ara");
     const rankedArabic = rank(arabic, filename);
     let pickedArabic = rankedArabic;
@@ -3280,7 +3623,8 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
         const text2 = await fetchExtraSubtitle(sub.url, cfg, sources, {
           subdl: sources.subdl,
           subdlDl: sources.subdlDl,
-          jimaku: sources.jimaku
+          jimaku: sources.jimaku,
+          subsource: sources.subsource
         });
         if (!isArabicText(text2)) continue;
         const name = `${sub.movieReleaseName || ""} ${sub.subtitleFileName || ""}`;
@@ -3418,7 +3762,8 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
         const text2 = await fetchExtraSubtitle(sub.url, cfg, sources, {
           subdl: sources.subdl,
           subdlDl: sources.subdlDl,
-          jimaku: sources.jimaku
+          jimaku: sources.jimaku,
+          subsource: sources.subsource
         });
         const name = `${sub.movieReleaseName || ""} ${sub.subtitleFileName || ""}`;
         const selection = selectEpisode(parseSubtitle(text2, { ordered: true }), { id, name, enabled: true });
@@ -3472,7 +3817,8 @@ ${lines.join("\n").slice(0, 6e3)}
     const text2 = await fetchExtraSubtitle(ref.u, cfg, sources, {
       subdl: sources.subdl,
       subdlDl: sources.subdlDl,
-      jimaku: sources.jimaku
+      jimaku: sources.jimaku,
+      subsource: sources.subsource
     });
     const selection = selectEpisode(parseSubtitle(text2, { ordered: true }), {
       id: ref.i,
@@ -3543,10 +3889,11 @@ ${lines.join("\n").slice(0, 6e3)}
     const board = createBoard({ key: "test", cues, from: "English", about: "a short test", batchSize: 10 });
     const helper = startHelper(board, { ...llmOf(cfg), concurrency: 1 }, { budget: 8, fast: fast() });
     const sources = sourceSettings(env);
-    const probes = probeSources(cfg, { source: sources.source, subdl: sources.subdl, subdlDl: sources.subdlDl, jimaku: sources.jimaku, popcorn: sources.popcorn }).catch(() => []);
+    const probes = probeSources(cfg, { source: sources.source, subdl: sources.subdl, subdlDl: sources.subdlDl, jimaku: sources.jimaku, popcorn: sources.popcorn, subsource: sources.subsource, wyzie: sources.wyzie }).catch(() => []);
     await Promise.race([helper.finished, sleep(number3("TEST_TIMEOUT_MS", 75e3))]);
     if (board.state !== "done") {
       const reason = board.error || board.lastError || "لم يرد النموذج في الوقت المحدد";
+      await noteProviderError(cfg, reason);
       if (board.state === "running") Object.assign(board, { state: "failed", error: reason });
       return json(200, { ok: false, error: reason, sources: await probes });
     }
@@ -3561,6 +3908,28 @@ ${lines.join("\n").slice(0, 6e3)}
     }
     const label = new Intl.DateTimeFormat("ar", { month: "long", year: "numeric" }).format(/* @__PURE__ */ new Date());
     return respond(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, reportHtml(data, label));
+  };
+  const handleNumbers = async (pathname, request) => {
+    const url = new URL(request.url);
+    const segment = url.searchParams.get("segment") || "";
+    let cfg = null;
+    try {
+      cfg = SAVED.test(segment) ? await store.getSettings(await settingsKey(segment)) : decodeConfig(segment);
+    } catch {
+    }
+    let report = null;
+    try {
+      report = await store.getReport(monthKey());
+    } catch {
+    }
+    return json(200, {
+      ok: true,
+      month: monthKey(),
+      tokens: (Number(report?.tokensP) || 0) + (Number(report?.tokensC) || 0),
+      translations: Number(report?.episodes) || 0,
+      saved: Number(report?.hits) || 0,
+      lastError: cfg ? await lastProviderError(cfg) : ""
+    }, { "cache-control": "no-store" });
   };
   const handleStatus = async () => {
     const [stored, source] = await Promise.all([store.probe().catch(() => false), probeSource(sourceSettings(env))]);
@@ -3580,6 +3949,7 @@ ${lines.join("\n").slice(0, 6e3)}
     if (pathname === "/manifest.json") return json(200, manifest(originOf(request, env), null, platform.hasLogo));
     if (pathname === "/health") return json(200, { ok: true, version: VERSION });
     if (pathname === "/api/status") return handleStatus();
+    if (pathname === "/api/numbers") return handleNumbers(pathname, request);
     if (pathname === "/logo.png" && platform.hasLogo) return respond(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" }, platform.logo());
     const [, segment, ...rest] = pathname.split("/");
     if (rest.length === 1 && rest[0] === "configure" && SAVED.test(segment) && settingsReady()) {
@@ -3848,7 +4218,8 @@ var configure_default = `<!doctype html>
       <p>* الفيديو يُقاس بالدقيقة لا بالحلقة، لأن الحلقة تتفاوت: أنمي 22 دقيقة، دراما 45، فيلم ~100. التقدير مبني على <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b> (دخل + خرج) بمعدل ~13 سطر ترجمة في الدقيقة، مع قراءة الأسماء وملاحظات المترجم مفعّلتين؛ الحلقة 22 دقيقة ≈ ٦١ ألف توكن، والفيلم 100 دقيقة ≈ ١٩٤ ألف. إعادة المحاولات وحوار أكثف يرفعان الرقم، وإطفاء «ملاحظات المترجم» يخفضه. رقمك الفعلي يظهر في <b>تقرير هذا الشهر</b> بالأسفل، ويُحسب بالدقائق أيضًا.</p>
       <p>⚠️ البيانات المشاركة قد تُستخدم لتحسين النماذج وتدريبها — لا تشارك بيانات حساسة. الطلب الذي يتجاوز حصة اليوم يُدفع كاملًا بسعر الموديل العادي، والحصة لا تشمل الموديلات المعدّلة (fine-tuned).</p>
     </div>
-    <p class="hint" style="margin:12px 0 0">إعداداتك تُحفظ في هذا المتصفح فقط، لتجدها كما تركتها حين تعود. <a href="#" id="forget">مسح المحفوظ</a></p>
+    <label class="check" style="margin-top:12px"><input type="checkbox" id="nokeep"><span>لا تحفظ المفتاح في هذا المتصفح<small>إعداداتك تُحفظ في هذا المتصفح لتجدها كما تركتها حين تعود. مع هذا الخيار يُحفظ كل شيء عدا مفتاح API: تكتبه من جديد حين تعود.</small></span></label>
+    <p class="hint" style="margin:6px 0 0"><a href="#" id="forget">مسح كل المحفوظ في هذا المتصفح</a></p>
   </section>
 
   <section>
@@ -3862,9 +4233,16 @@ var configure_default = `<!doctype html>
       </select>
     </div>
     <label class="check"><input type="checkbox" id="any" checked><span>إن لم توجد، ترجم من أي لغة متاحة</span></label>
-    <label class="check"><input type="checkbox" id="warm" checked><span>ابدأ الترجمة فور جلب قائمة الترجمات<small>تجهز أسرع، وتستهلك من مفتاحك مع كل فيديو تُجلب ترجماته.</small></span></label>
+    <div class="field">
+      <label for="start">متى تبدأ الترجمة؟</label>
+      <select id="start">
+        <option value="on-pick">عند اختيار الترجمة فقط — لا تُصرف توكنز على شيء لم تطلبه</option>
+        <option value="warm">فور فتح قائمة الترجمات — تجهز أسرع</option>
+        <option value="warm-twice" selected>مع القائمة، ولا تُسلَّم إلا بعد اختيار ثانٍ (الافتراضي)</option>
+      </select>
+      <p class="hint" style="margin:6px 0 0">المشغّل ينزّل الترجمات من نفسه أحيانًا ليعرف توقيتها: الخيار الأول يمنع صرف رصيدك على ذلك، والثاني يبدأ الترجمة أول ما تُفتح القائمة، والثالث (الافتراضي) يجمع بينهما — تبدأ مع القائمة، لكن أول اختيار يعرض سطرًا يطلب اختيارًا ثانيًا قبل التسليم.</p>
+    </div>
     <label class="check"><input type="checkbox" id="pn" checked><span>ترجم الحلقة الجاية وأنت تشوف<small>للمسلسلات فقط: تبدأ بعد انتهاء الحالية، وتستمر في الخلفية بتوكنزك كما لو اخترتها. أوقفها تُوفّر، أو موجودة بالكامل إن كنت تتابع حلقات ظهرًا.</small></span></label>
-    <label class="check"><input type="checkbox" id="cf" checked><span>لا تبدأ الترجمة إلا بعد اختيارها مرتين<small>المشغّل ينزّل الترجمات من نفسه أحيانًا. بهذا الخيار، أول اختيار يُظهر سطرًا يطلب اختيارها مرة ثانية، والترجمة تبدأ عند الثانية، فلا يُصرف من رصيدك شيء لم تطلبه.</small></span></label>
     <label class="check"><input type="checkbox" id="nm" checked><span>اقرأ الترجمة كاملة أولاً لمعرفة الأسماء والمصطلحات<small>الأسماء تُكتب بنطقها ولا تُترجم («Hope» تبقى «هوب» لا «أمل»)، وبالرسم نفسه من أول الفيلم لآخره. طلب إضافي واحد لكل فيديو.</small></span></label>
     <label class="check"><input type="checkbox" id="nt" checked><span>ملاحظات المترجم<small>شرح قصير فوق الشاشة لنكتة أو مصطلح ياباني ما يتترجم، مثل ترجمات الفانز — بحد أقصى ثلاث ملاحظات للحلقة. طلب إضافي واحد لكل فيديو.</small></span></label>
     <label class="check"><input type="checkbox" id="sdh" checked><span>احذف وصف الأصوات مثل [موسيقى] و(تنهّد)</span></label>
@@ -3899,6 +4277,8 @@ var configure_default = `<!doctype html>
     <div class="grid">
       <div class="field"><label for="sd">مفتاح SubDL <small>(مجاني: <a href="https://subdl.com/account" target="_blank" rel="noopener">subdl.com/account</a>)</small></label><input id="sd" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
       <div class="field"><label for="jm">مفتاح Jimaku <small>(مجاني: <a href="https://jimaku.cc/account" target="_blank" rel="noopener">jimaku.cc/account</a>)</small></label><input id="jm" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
+      <div class="field"><label for="ss">مفتاح SubSource <small>(مجاني: <a href="https://subsource.net/dashboard/api" target="_blank" rel="noopener">subsource.net/dashboard/api</a> — أرشيف Subscene)</small></label><input id="ss" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
+      <div class="field"><label for="wy">مفتاح Wyzie Subs <small>(مجاني: <a href="https://sub.wyzie.io/redeem" target="_blank" rel="noopener">sub.wyzie.io/redeem</a> — 14 مصدرًا بمفتاح واحد)</small></label><input id="wy" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
       <div class="field"><label for="ex">رابط أوكستندد/بوب كورن نوتس <small>(مفتاح غير مطلوب، افتراضيًا الرابط الرسمي)</small></label><input id="ex" type="url" dir="ltr" placeholder="https://popcorn-notes.lsoares.workers.dev"></div>
     </div>
     <p class="hint" style="margin:10px 0 0">الأنمي: ترجمان صار يفهم معرّفات كتالوجات الأنمي (Kitsu وMyAnimeList وAniList) إلى جانب tt<imdb>، فأي أنمي تنزله من أي كتالوج تطلع له ترجمات بعد.</p>
@@ -3915,6 +4295,7 @@ var configure_default = `<!doctype html>
       <button type="button" class="primary" id="save">💾 حفظ الإعدادات ورابط قصير</button>
     </div>
     <div class="saved" id="saved" role="status" aria-live="polite" hidden></div>
+    <ul class="status" id="numbers" aria-live="polite" hidden></ul>
     <div class="result" id="result" aria-live="polite" hidden></div>
     <div class="link">
       <div class="field" style="margin-bottom:8px">
@@ -3926,6 +4307,7 @@ var configure_default = `<!doctype html>
         <a class="button" id="install">تثبيت في Stremio</a>
         <a class="button" id="web" target="_blank" rel="noopener">Stremio Web ↗</a>
         <a class="button" id="report" target="_blank" rel="noopener">تقرير هذا الشهر</a>
+        <button type="button" id="retranslate" title="ترجمة محفوظة سابقة تُترك، ويبدأ هذا الرابط ترجمة جديدة من الصفر">🔄 أعد الترجمة من جديد</button>
       </div>
       <p class="hint" style="margin:12px 0 0"><b>في Nuvio:</b> انسخ الرابط، ثم في صفحة الإضافات (Addons) ألصقه في خانة Addon URL واضغط Install Addon للتثبيت. الصق الرابط الذي ينسخه الزر، لا عنوان هذه الصفحة.</p>
       <p class="hint" style="margin:8px 0 0"><b>زر الإعدادات (⚙ Configure) في Nuvio:</b> من 0.9.9.0 صار المانيفست يعلن عنوان الإعدادات الخاص بهذه النسخة (<code dir="ltr">configurationUrl</code>)، فزر الإعدادات يفتح صفحة إعداداتك نفسها عبر <code dir="ltr">/&lt;id&gt;/configure</code> بدل صفحة فارغة. إن ظهرت لك صفحة بلا إعدادات فالأغلب أن نسخة Nuvio عندك تتجاهل configurationUrl وتفتح \`/configure\`: افتح صفحة الإعدادات في متصفّح جوالك مرة واحدة، واضغط <b>«حفظ»</b>؛ عندها يعرض لك هذا الصندوق رابط <b>«تعديل الرابط لاحقًا»</b> التي تعمل في أي متصفّح (وحتى بلا JavaScript).</p>
@@ -3982,12 +4364,25 @@ var configure_default = `<!doctype html>
     }
   }
 
+  // One question instead of two checkboxes: when the translation starts. The two settings it stands for stay in the
+  // address exactly as they were (warm: start with the list · cf: hold until a second pick), so nothing else changes.
+  const startMode = () => $('start').value
+  const warmAndCf = () => startMode() === 'warm' ? { warm: 1, cf: 0 }
+    : startMode() === 'warm-twice' ? { warm: 1, cf: 1 }
+    : { warm: 0, cf: 0 }
+  const setStartMode = saved => {
+    const on = v => v === undefined ? true : Boolean(v)   // both default to on, as they always were
+    $('start').value = !on(saved.warm) ? 'on-pick' : on(saved.cf) ? 'warm-twice' : 'warm'
+  }
+
   const settings = () => ({
     p: provider(), b: $('base').value.trim().replace(/\\/+$/, ''), k: $('key').value.trim(), m: $('model').value.trim(), r: $('effort').value,
-    src: $('src').value, any: +$('any').checked, warm: +$('warm').checked, pn: +$('pn').checked, cf: +$('cf').checked, sdh: +$('sdh').checked, nm: +$('nm').checked, gd: +$('gd').checked, pk: +$('pk').checked, nt: +$('nt').checked, na: +$('na').checked, ca: +$('ca').checked,
+    src: $('src').value, any: +$('any').checked, ...warmAndCf(), pn: +$('pn').checked, sdh: +$('sdh').checked, nm: +$('nm').checked, gd: +$('gd').checked, pk: +$('pk').checked, nt: +$('nt').checked, na: +$('na').checked, ca: +$('ca').checked,
     ...( $('fb').value.trim() ? { fb: $('fb').value.trim().replace(/\\/+$/, ''), fk: $('fk').value.trim(), fm: $('fm').value.trim() } : {} ),
     ...( $('sd').value.trim() ? { sd: $('sd').value.trim() } : {} ),
     ...( $('jm').value.trim() ? { jm: $('jm').value.trim() } : {} ),
+    ...( $('ss').value.trim() ? { ss: $('ss').value.trim() } : {} ),
+    ...( $('wy').value.trim() ? { wy: $('wy').value.trim() } : {} ),
     ...( $('ex').value.trim() ? { ex: $('ex').value.trim().replace(/\\/+$/, '') } : {} ),
     n: number('n', 2), wait: number('wait', 50), bs: number('bs', 80), cc: number('cc', 4),
   })
@@ -4009,7 +4404,14 @@ var configure_default = `<!doctype html>
   // What was filled in stays in this browser (the key with it), so that changing one option later does not mean
   // typing everything again. It goes nowhere else: the server never sees it apart from the addon's address.
   const KEPT = 'tarjuman-settings'
-  const keep = current => { try { localStorage.setItem(KEPT, JSON.stringify(current)) } catch {} }
+  // The key can be kept out of this browser: everything else is still remembered, and the box says so when it comes back.
+  const NO_KEY = 'tarjuman-nokey'
+  const keepsKey = () => { try { return localStorage.getItem(NO_KEY) !== '1' } catch { return true } }
+  const setKeepsKey = value => { try { value ? localStorage.removeItem(NO_KEY) : localStorage.setItem(NO_KEY, '1') } catch {} }
+  const keep = current => {
+    const copy = keepsKey() ? current : { ...current, k: '' }
+    try { localStorage.setItem(KEPT, JSON.stringify(copy)) } catch {}
+  }
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEPT) || 'null') } catch { return null } }
 
   // ── the short link: saved on the server, editable later without reinstalling ──
@@ -4017,6 +4419,7 @@ var configure_default = `<!doctype html>
   // browser too: coming back to this page offers the same link instead of a new one.
   let savedId = null        // the id of the saved link this browser is using, if any
   let savedHash = ''        // the form as it was when that link was saved or loaded: a difference means unsaved changes
+  let savedRt = 0           // the saved link's "translate again" counter: it is kept out of the form, so saving does not reset it
   const SHORT_ID = /^[A-Za-z0-9_-]{22}$/
   const SAVED_PATH = id => SHORT_ID.test(String(id || ''))
 
@@ -4067,13 +4470,13 @@ var configure_default = `<!doctype html>
 
   // A browser with no script posts the form's own fields. They carry no names (the page works from ids), so they are
   // mirrored here into named hidden inputs: the same form then reaches /api/save, with or without the script.
-  const MIRROR_STRINGS = ['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex']
-  const MIRROR_FLAGS = ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']
-  const MIRROR_NUMBERS = ['n', 'wait', 'bs', 'cc']
+  const MIRROR_STRINGS = ['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ss', 'wy', 'ex']
+  const MIRROR_FLAGS = ['any', 'pn', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']
+  const MIRROR_NUMBERS = ['n', 'wait', 'bs', 'cc', 'rt']
   const mirror = () => {
     const form = $('form')
     const named = name => form.querySelector(\`input[data-name="\${name}"]\`)
-    for (const name of [...MIRROR_STRINGS, ...MIRROR_NUMBERS, ...MIRROR_FLAGS, 'sid', 'p']) {
+    for (const name of [...MIRROR_STRINGS, ...MIRROR_NUMBERS, ...MIRROR_FLAGS, 'warm', 'cf', 'sid', 'p']) {
       let input = named(name)
       if (!input) {
         input = document.createElement('input')
@@ -4083,7 +4486,9 @@ var configure_default = `<!doctype html>
         form.appendChild(input)
       }
       const value = name === 'p' ? provider()
+        : name === 'warm' || name === 'cf' ? String(warmAndCf()[name])
         : name === 'sid' ? (savedId || '')
+        : name === 'rt' ? (savedRt ? String(savedRt) : '')
         : MIRROR_FLAGS.includes(name) ? ($(name).checked ? '1' : '')
         : $(name).value
       input.value = value
@@ -4093,7 +4498,7 @@ var configure_default = `<!doctype html>
   const update = () => {
     try { mirror() } catch {}
     const current = settings()
-    keep(savedId ? { ...current, sid: savedId } : current)
+    keep(savedId ? { ...current, sid: savedId, ...(savedRt ? { rt: savedRt } : {}) } : current)
     const missing = problem(current)
     // While the form still equals what was saved, the addon's address is the short one; a change makes it the long one
     const clean = isClean() && !missing
@@ -4190,7 +4595,7 @@ var configure_default = `<!doctype html>
     const button = $('save')
     button.disabled = true
     button.textContent = '… جارٍ الحفظ'
-    const payload = { ...settings() }
+    const payload = { ...settings(), ...(savedRt ? { rt: savedRt } : {}) }
     if (savedId) payload.sid = savedId
     let answer
     try {
@@ -4205,6 +4610,7 @@ var configure_default = `<!doctype html>
       savedHash = JSON.stringify(settings())
       paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وبعدها كل حفظ يحدّث نفس الرابط.')
       update()
+      paintNumbers()
       $('link').select()
     } else {
       const box = $('saved')
@@ -4215,10 +4621,42 @@ var configure_default = `<!doctype html>
     }
   })
 
+  // Re-translating: keep the translation that is stored, and start a new one. The address carries a counter (rt), and
+  // everything a translation is keyed by includes it — so this link asks the model again instead of serving the old file.
+  // Nothing is deleted: the previous translation stays in the store, and the address without the counter still finds it.
+  $('retranslate').addEventListener('click', async () => {
+    const button = $('retranslate')
+    const next = { ...settings(), rt: (Number(savedRt) || 0) + 1 }
+    button.disabled = true
+    button.textContent = '… جارٍ البدء'
+    let answer
+    try {
+      answer = await (await fetch('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...next, ...(savedId ? { sid: savedId } : {}) }) })).json()
+    } catch {
+      answer = { ok: false, error: 'تعذّر الاتصال بخادم الإضافة.' }
+    }
+    button.textContent = '🔄 أعد الترجمة من جديد'
+    button.disabled = false
+    if (!answer.ok || !answer.id) {
+      const box = $('saved')
+      box.hidden = false
+      box.className = 'saved'
+      fill(box, [\`⚠️ \${answer.error || 'تعذّر البدء.'}\`])
+      setTimeout(() => { box.hidden = true }, 6000)
+      return
+    }
+    savedId = answer.id
+    savedRt = next.rt
+    savedHash = JSON.stringify(settings())   // the form is unchanged: the address shown is the short link, now on a new round
+    paintSaved(\`🔄 صار رابطك يبدأ ترجمة جديدة (الجولة \${savedRt}). الترجمة القديمة باقية في المخزن ولم تُحذف، وهذا الرابط نفسه هو الذي يطلب الجديدة — ثبّته كما هو.\`)
+    update()
+    $('link').select()
+  })
+
   const line = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content })
 
   // What the test found in the subtitle sources: one line each, with what to do about a bad key or an unreachable address
-  const SOURCE_NAMES = { source: 'مصدر الترجمات الأساسي (OpenSubtitles)', subdl: 'SubDL', jimaku: 'Jimaku', popcorn: 'أوكستندد / Popcorn Notes' }
+  const SOURCE_NAMES = { source: 'مصدر الترجمات الأساسي (OpenSubtitles)', subdl: 'SubDL', jimaku: 'Jimaku', subsource: 'SubSource', wyzie: 'Wyzie Subs', popcorn: 'أوكستندد / Popcorn Notes' }
   const sourceReport = results => {
     const box = document.createElement('div')
     box.className = 'sources'
@@ -4287,6 +4725,25 @@ var configure_default = `<!doctype html>
     update()
   })
 
+  // Three numbers, no page to open: this month's tokens, how many translations were served from the store instead of
+  // being paid for again, and what the provider said last time it failed. Unknown (no storage yet) reads as zeros.
+  const paintNumbers = async () => {
+    const segment = savedId || ''
+    if (!segment) { $('numbers').hidden = true; return }
+    try {
+      const answer = await (await fetch(\`/api/numbers?segment=\${encodeURIComponent(segment)}\`)).json()
+      if (!answer.ok) { $('numbers').hidden = true; return }
+      const item = content => Object.assign(document.createElement('li'), { textContent: content })
+      const month = new Intl.DateTimeFormat('ar', { month: 'long' }).format(new Date())
+      fill($('numbers'), [
+        item(\`🔢 التوكنز هذا الشهر (\${month}): \${Number(answer.tokens || 0).toLocaleString('ar-u-nu-arab')}\`),
+        item(\`♻️ ترجمات خُدمت من الحفظ: \${Number(answer.saved || 0).toLocaleString('ar-u-nu-arab')} من \${Number(answer.translations || 0).toLocaleString('ar-u-nu-arab')}\`),
+        item(answer.lastError ? \`⚠️ آخر خطأ من المزوّد: \${answer.lastError}\` : '✅ لا خطأ مسجّل من المزوّد'),
+      ])
+      $('numbers').hidden = false
+    } catch { $('numbers').hidden = true }
+  }
+
   // What this server can do: keep finished translations, and reach the subtitles source
   fetch('/api/status').then(response => response.json()).then(status => {
     const item = (good, message) => Object.assign(document.createElement('li'), { className: good ? '' : 'bad', textContent: \`\${good ? '✅' : '⚠️'} \${message}\` })
@@ -4309,8 +4766,8 @@ var configure_default = `<!doctype html>
     for (const [key, value] of query) {
       if (key === 'p') form.p = value
       else if (flags[key]) form[key] = value ? 1 : 0
-      else if (['n', 'wait', 'bs', 'cc'].includes(key)) form[key] = Number(value)
-      else if (['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex', 'sid'].includes(key)) form[key] = String(value)
+      else if (['n', 'wait', 'bs', 'cc', 'rt'].includes(key)) form[key] = Number(value)
+      else if (['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ss', 'wy', 'ex', 'sid'].includes(key)) form[key] = String(value)
     }
     return form.p || form.m ? form : null
   }
@@ -4348,6 +4805,7 @@ var configure_default = `<!doctype html>
         else try { saved = decode(part) } catch {}
       }
     }
+    $('nokeep').checked = !keepsKey()
     if (!saved) {
       const remembered = kept()
       if (remembered && typeof remembered === 'object') {
@@ -4369,12 +4827,15 @@ var configure_default = `<!doctype html>
     // The provider is read from 'p', or from the address when an older link has no 'p' in it
     const name = PRESETS[saved.p] ? saved.p : providerFromAddress(saved) || 'custom'
     document.querySelector(\`input[name=provider][value=\${name}]\`).checked = true
-    for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ex', 'ex']]) {
+    for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ss', 'ss'], ['wy', 'wy'], ['ex', 'ex']]) {
       if (saved[key] !== undefined) $(id).value = saved[key]
     }
-    for (const id of ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']) if (saved[id] !== undefined) $(id).checked = Boolean(saved[id])
+    for (const id of ['any', 'pn', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']) if (saved[id] !== undefined) $(id).checked = Boolean(saved[id])
+    setStartMode(saved)
     showPreset(name)
-    // The form as the saved link has it: from now on any difference is an unsaved change
+    savedRt = Number(saved.rt) || 0
+    // The form as the saved link has it: from now on any difference is an unsaved change (the counter is not a field:
+    // a save keeps it, and only the «أعد الترجمة» button raises it)
     if (fromServer) savedHash = JSON.stringify(settings())
     if (fromServer) paintSaved()
   }
@@ -4387,8 +4848,13 @@ var configure_default = `<!doctype html>
     paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وكل حفظ بعده يحدّث نفس الرابط.')
     update()
   }
-  boot()
+  boot().then(paintNumbers, () => {})
 
+  $('nokeep').addEventListener('change', () => {
+    setKeepsKey(!$('nokeep').checked)
+    keep({ ...settings(), ...(savedId ? { sid: savedId } : {}) })
+    if (!keepsKey()) $('key').value = ''
+  })
   $('forget').addEventListener('click', event => {
     event.preventDefault()
     try { localStorage.removeItem(KEPT) } catch {}
@@ -4426,6 +4892,8 @@ var kvStore = (kv) => ({
   // The name dictionary of a show (ideas 14 + 17): one small JSON per show, kept indefinitely
   getNames: (key) => kv.get(`n:${key}`, { type: "json", cacheTtl: 30 }),
   putNames: (key, data) => kv.put(`n:${key}`, JSON.stringify(data)),
+  getTerms: (key) => kv.get(`w:${key}`, { type: "json", cacheTtl: 30 }),
+  putTerms: (key, data) => kv.put(`w:${key}`, JSON.stringify(data)),
   // The monthly ledger (idea 38): one small JSON per month, kept indefinitely
   getReport: (key) => kv.get(`r:${key}`, { type: "json", cacheTtl: 30 }),
   putReport: (key, data) => kv.put(`r:${key}`, JSON.stringify(data)),
@@ -4448,6 +4916,9 @@ var noStore = {
   getNames: async () => null,
   putNames: async () => {
   },
+  getTerms: async () => null,
+  putTerms: async () => {
+  },
   getReport: async () => null,
   putReport: async () => {
   },
@@ -4456,6 +4927,7 @@ var noStore = {
   },
   probe: async () => false
 };
+var masked = (line) => String(line).replace(/\/[A-Za-z0-9_-]{40,}\//g, "/<settings>/").replace(/\/t\/([A-Za-z0-9_-]{10})[A-Za-z0-9_-]+/g, "/t/$1…").replace(/\/r\/([A-Za-z0-9_-]{10})[A-Za-z0-9_-]+/g, "/r/$1…").replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-…").slice(0, 300);
 var platformFor = (env) => {
   const setting = (name) => typeof env[name] === "string" ? env[name] : void 0;
   const number3 = (name, fallback) => Number.isFinite(Number(setting(name))) && setting(name) !== "" && setting(name) !== void 0 ? Number(setting(name)) : fallback;
@@ -4466,6 +4938,8 @@ var platformFor = (env) => {
     hasLogo: true,
     logo: () => logo ??= Uint8Array.from(atob(logo_default), (char) => char.charCodeAt(0)),
     store: env.CACHE?.get ? kvStore(env.CACHE) : noStore,
+    // Until now nothing was written on Cloudflare, so a failure in production had no trace at all
+    log: (line) => console.log(masked(line)),
     // Free plan: 50 subrequests/request and 30 s after the client leaves. 32 model calls leave a real
     // margin for the source list, the extra providers, the verification downloads and the KV writes.
     // On a paid plan HELPER_BUDGET can be raised again.

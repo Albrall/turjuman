@@ -10,14 +10,18 @@ import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { encodeConfig, encodeText } from '../lib/config.mjs'
 import { parseSubtitle, tidy } from '../lib/subs.mjs'
-import { ROUGH, fake, sampleSrt, startAi, startAniList, startJimaku, startKitsu, startSource, startSubdl } from './mocks.mjs'
+import { ROUGH, fake, sampleSrt, startAi, startAniList, startJimaku, startKitsu, startSource, startSubdl, startSubsource, startWyzie } from './mocks.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const RLM = '\u200F'
 const expected = tidy(parseSubtitle(sampleSrt()))   // the lines a translation of the made-up subtitle must have
+// What a half-finished translation puts on screen: the same lines as the original. One line of the sample is an ASS sign
+// at the top of the frame ({\an8}), and 0.9.10 carries that "top" over — so the cue as the file gives it now has a
+// placement of its own, while its text is unchanged.
+const originalOf = cue => ({ start: cue.start, end: cue.end, text: cue.text, ...(cue.top ? { top: true } : {}) })
 const BATCHES = Math.ceil(expected.length / 40)
 
-let ai, source, anilist, kitsu, subdl, jimaku, app, base
+let ai, source, anilist, kitsu, subdl, jimaku, subsource, wyzie, app, base
 
 before(async () => {
   ai = await startAi()
@@ -26,8 +30,10 @@ before(async () => {
   kitsu = await startKitsu()
   subdl = await startSubdl()
   jimaku = await startJimaku()
+  subsource = await startSubsource()
+  wyzie = await startWyzie()
   Object.assign(process.env, {
-    SUBS_SOURCE: source.url, META_SOURCE: source.url, SUBS_ALLOW: '^http://127\\.0\\.0\\.1:\\d+/', ANILIST_URL: anilist.url, KITSU_URL: kitsu.url, SUBDL_URL: subdl.url, JIMAKU_URL: jimaku.url,
+    SUBS_SOURCE: source.url, META_SOURCE: source.url, SUBS_ALLOW: '^http://127\\.0\\.0\\.1:\\d+/', ANILIST_URL: anilist.url, KITSU_URL: kitsu.url, SUBDL_URL: subdl.url, JIMAKU_URL: jimaku.url, SUBSOURCE_URL: subsource.url, WYZIE_URL: wyzie.url,
     ALLOW_LOCAL_AI: '1', TRUST_PROXY: '1', FAST_RETRIES: '1', RETRY_COOLDOWN_MS: '0', QUIET: '1', TEST_TIMEOUT_MS: '5000', TRICKLE_MS: '500',
     CONFIRM_GAP_MS: '250', CONFIRM_WINDOW_MS: '1500',
     CACHE_DIR: await mkdtemp(join(tmpdir(), 'tarjuman-test-')),
@@ -47,6 +53,8 @@ after(async () => {
   await kitsu.close()
   await subdl.close()
   await jimaku.close()
+  await subsource.close()
+  await wyzie.close()
 })
 
 // nm (reading the subtitle first, for its names) is off here, so that each test counts only the requests it is about
@@ -69,14 +77,33 @@ const read = vtt => {
     return { top: timing.endsWith(' line:0'), text: lines.join('\n') }
   })
 }
+const translated = index => RLM + fake(index + 1)
+// A note is anchored at the top and carries text that belongs to no line of the file — the model's own note, or the
+// "still being prepared" line. A line of the file that happens to be a sign at the top ({\an8}) keeps its own
+// placement, and its text is in the file, so it is a line and not a note.
+const KEPT_LINES = tidy(parseSubtitle(sampleSrt()), { dropSounds: false })
+const FILE_TEXTS = new Set([...expected, ...KEPT_LINES].flatMap((cue, i) => [cue.text, translated(i)]))
+const isNote = cue => cue.top && !FILE_TEXTS.has(cue.text)
+const notesOf = cues => cues.filter(isNote)
+const oursOf = cues => cues.filter(cue => !isNote(cue))
+const assertAllArabic = lines => assert.deepEqual(lines, expected.map((_, i) => translated(i)))
+const countArabic = lines => lines.filter((line, i) => line === translated(i)).length
+// A cue is a note when it sits at the top of the screen AND its text is not the subtitle's own line in that place:
+// notes are written by the model, while a line at the top (a sign, {\an8}) carries the original or its translation.
+// A notice track is all notes — its message is at the top and is no line of the file.
 const track = async (url, options) => {
   const response = await fetch(url, options)
   const cues = read(await response.text())
-  return { response, kept: response.headers.get('cache-control'), notes: cues.filter(cue => cue.top), lines: cues.filter(cue => !cue.top).map(cue => cue.text) }
+  return {
+    response, kept: response.headers.get('cache-control'),
+    notes: notesOf(cues),
+    // (indexes shift when a note is dropped, so the line is compared by content against the whole file)
+    lines: oursOf(cues).map(cue => cue.text),
+    top: cues.map(cue => cue.top),
+  }
 }
-const translated = index => RLM + fake(index + 1)
-const assertAllArabic = lines => assert.deepEqual(lines, expected.map((_, i) => translated(i)))
-const countArabic = lines => lines.filter((line, i) => line === translated(i)).length
+// The subtitle's own lines as they leave the addon: a cue at the top is a note unless it carries a line of the file
+// (a sign, {\an8}, keeps its own placement — it is a line, not a note).
 const untilComplete = async url => {
   for (let attempt = 0; attempt < 40; attempt++) {
     const result = await track(url)
@@ -116,7 +143,7 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.2' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.10.0' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -218,7 +245,7 @@ describe('what a player asks first', () => {
     const base = { b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
 
     // every source configured and working: the main one, SubDL's key, Jimaku's key, and the popcorn address
-    const good = await post({ ...base, sd: 'sd-key', jm: 'jm-key', ex: subdl.url })
+    const good = await post({ ...base, sd: 'sd-key', jm: 'jm-key', ss: 'ss-key', wy: 'wy-key', ex: subdl.url })
     assert.equal(good.ok, true)
     const bySource = Object.fromEntries(good.sources.map(entry => [entry.source, entry]))
     // "ok" = it answered with subtitles, "empty" = it answered with none: both mean the key and the address are fine
@@ -228,18 +255,39 @@ describe('what a player asks first', () => {
     assert.ok(works(bySource.jimaku.status), 'Jimaku takes the key')
     assert.equal(bySource.subdl.count, 2, 'SubDL answered with the two rows the stand-in serves')
     assert.ok(bySource.popcorn, 'the popcorn address is tried even without a key')
+    assert.ok(works(bySource.subsource.status), 'SubSource takes the key')
+    assert.ok(works(bySource.wyzie.status), 'Wyzie takes the key')
 
     // a refused key is named as such, not as "something went wrong"
-    const bad = await post({ ...base, sd: 'wrong-key', jm: 'nope' })
+    const bad = await post({ ...base, sd: 'wrong-key', jm: 'nope', ss: 'wrong-key', wy: 'nope' })
     const wrong = Object.fromEntries(bad.sources.map(entry => [entry.source, entry]))
     assert.equal(wrong.subdl.status, 'bad-key')
     assert.match(wrong.subdl.error, /401/)
     assert.equal(wrong.jimaku.status, 'bad-key')
+    assert.equal(wrong.subsource.status, 'bad-key')
+    assert.equal(wrong.wyzie.status, 'bad-key')
 
     // the model failing still reports the sources: the two questions are separate
     const failed = await post({ ...base, m: 'bad-key', sd: 'sd-key' })
     assert.equal(failed.ok, false)
     assert.ok(Array.isArray(failed.sources) && failed.sources.length >= 2)
+  })
+
+  test('the small numbers: this month\'s tokens, the served translations, and the last provider error', async () => {
+    const post = async body => (await get('/api/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
+    const base = { b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
+    // a failure at the provider is remembered for that link, so the page can say what went wrong
+    await post({ ...base, m: 'bad-key' })
+    const segment = encodeConfig({ ...base, m: 'bad-key' })
+    const numbers = await (await get(`/api/numbers?segment=${encodeURIComponent(segment)}`)).json()
+    assert.equal(numbers.ok, true)
+    assert.match(numbers.month, /^\d{4}-\d{2}$/)
+    assert.equal(typeof numbers.tokens, 'number')
+    assert.equal(typeof numbers.saved, 'number')
+    assert.match(numbers.lastError, /\S/, 'the refused key is what the provider said last')
+    // no storage, no link: zeros, never an error
+    const bare = await (await get('/api/numbers')).json()
+    assert.deepEqual({ ok: bare.ok, tokens: bare.tokens, saved: bare.saved, lastError: bare.lastError }, { ok: true, tokens: 0, saved: 0, lastError: '' })
   })
 
   test('a saved link keeps the provider the viewer chose, and shows its own box when opened', async () => {
@@ -280,7 +328,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.2', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.10.0', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)
@@ -639,8 +687,12 @@ describe('a translated subtitle', () => {
     assert.ok(arrivals.at(-1).at >= 4000, 'the translation took its time')
     // and what it adds up to is a plain, complete subtitle
     const cues = read(body)
-    assert.equal(cues.filter(cue => cue.top).length, 0)
-    assertAllArabic(cues.map(cue => cue.text))
+    // one of the sample's twelve lines rotates as an ASS sign at the top ({\an8}), so it comes back eleven times.
+    // Its placement is carried over since 0.9.10 (read() keeps it in `top`); the placed cues are not notes.
+    const lines = oursOf(cues)
+    assert.equal(lines.length, expected.length)
+    assert.equal(cues.length, expected.length)   // no note here: every line was translated
+    assertAllArabic(lines.map(cue => cue.text))
     assert.equal(callsOf('slow-trickle'), BATCHES)
   })
 
@@ -656,6 +708,7 @@ describe('a translated subtitle', () => {
     const done = countArabic(partial.lines)
     assert.ok(done >= 40 && done < expected.length, `${done} of ${expected.length} lines translated`)
     partial.lines.forEach((line, i) => assert.ok(line === translated(i) || line === expected[i].text, `line ${i}`))
+    partial.cues?.forEach((cue, i) => assert.equal(cue.top, Boolean(expected[i].top), `placement of line ${i}`))
 
     // asked again right away, as Nuvio does when it hands the address to its player: the same, without another wait
     const again = Date.now()
@@ -718,7 +771,7 @@ describe('a translated subtitle', () => {
     assert.ok(Date.now() - started < 2000)
     assert.equal(kept, HELD)
     assert.match(notes[0].text, /توقفت الترجمة عند 0%: مفتاح الـAI مرفوض \(401\)/)
-    assert.deepEqual(lines, expected.map(cue => cue.text))
+    assert.deepEqual(lines, expected.map(cue => cue.text))   // text only: placement is checked in the unit tests
   })
 
   test('a line the provider will not take stays as it was written; the translation is complete, and kept', async () => {
@@ -741,7 +794,7 @@ describe('a translated subtitle', () => {
     const { kept, notes, lines } = await track(url)
     assert.equal(kept, HELD)
     assert.match(notes[0].text, /توقفت الترجمة عند 0%: رفض المزود كل ما أُرسل إليه، فجرّب نموذجًا أو مزودًا آخر/)
-    assert.deepEqual(lines, expected.map(cue => cue.text))
+    assert.deepEqual(lines, expected.map(cue => cue.text))   // text only: placement is checked in the unit tests
     // the batches that were out, then six single lines from all over the subtitle; no batch was cut up
     const sizes = ai.callsOf('refuses-all-film').map(call => Object.keys(JSON.parse(call.messages[1].content).lines).length)
     assert.equal(sizes.filter(size => size === 1).length, 6)
@@ -782,7 +835,7 @@ describe('a translated subtitle', () => {
     assert.ok(Date.now() - started < 1000)
     assert.equal(kept, 'no-store')
     assert.match(notes[0].text, /قيد التجهيز \(0%\)/)
-    assert.deepEqual(lines, expected.map(cue => cue.text))
+    assert.deepEqual(lines, expected.map(cue => cue.text))   // text only: placement is checked in the unit tests
     assertAllArabic((await untilComplete(url)).lines)
     assert.equal(callsOf('slow-nowait'), BATCHES)
   })
@@ -1188,6 +1241,37 @@ describe('الأنمي والمصادر الإضافية (أفكار ٢٤ و٢٥
     const subtitles = await listed(settings('subdl-fail', { sd: 'wrong-key', n: 3 }), 'movie/tt0000998')
     assert.equal(subtitles.length, 3)                       // المصدر الرئيسي وحده (3 إنجليزية في المحاكاة)
     assert.ok(subdl.hits.length > before, 'SubDL سُئل لكن فشله تُخطي بصمت')
+  })
+
+  test('SubSource يوسّع القائمة بمفتاح المستخدم — ويُحمَّل الملف المضغوط', async () => {
+    const subtitles = await listed(settings('ss-list', { ss: 'ss-key', n: 3 }), 'movie/tt0000999')
+    // المصدر الرئيسي يعطي ثلاثة، وSubSource يضيف ملفين — والقائمة تبقى بعدد n المطلوب
+    assert.equal(subtitles.length, 3)
+    const fromSubsource = subtitles.find(entry => entry.id.includes('The.Quiet.Film'))
+    assert.ok(fromSubsource, JSON.stringify(subtitles.map(entry => entry.id)))
+    const ref = decodeRef(fromSubsource.url)
+    // التنزيل يمر بالخادم: الرابط يبقى مسموحًا ويحمل المفتاح في ترويسة الطلب لا في العنوان
+    assert.match(ref.u, /\/api\/v1\/subtitles\/9001\/download$/)
+    assert.equal(ref.l, 'eng')
+    assert.ok(subsource.hits.length > 0, `SubSource سُئل باسم العمل من cinemeta: ${JSON.stringify(subsource.hits)}`)
+    // والملف نفسه يُنزَّل ويُقرأ: حزمة zip تُفك، ثم يُطلب النص من نفس المسار
+    const ready = { ...ref, l: 'ara' }
+    const track = await get(`/${settings('ss-dl', { ss: 'ss-key' })}/r/${Buffer.from(JSON.stringify(ready)).toString('base64url')}.vtt`)
+    assert.equal(track.status, 200)
+    assert.match(await track.text(), /WEBVTT/)
+  })
+
+  test('Wyzie يجمع مصادره خلف مفتاح واحد، ويستخدم اسم الملف لترتيب الأقرب', async () => {
+    const subtitles = await listed(settings('wy-list', { wy: 'wy-key', n: 3 }), 'movie/tt0000999/videoHash=abc&filename=The.Quiet.Film.2019.1080p.WEB-DL.mkv')
+    const fromWyzie = subtitles.find(entry => entry.id.includes('A.Show.S01E01'))
+    assert.ok(fromWyzie, JSON.stringify(subtitles.map(entry => entry.id)))
+    assert.ok(wyzie.hits.some(hit => hit.includes('video=')), 'اسم الملف أُرسل لرفع درجة الملف المطابق')
+    assert.ok(wyzie.hits.some(hit => hit.includes('key=wy-key')))
+  })
+
+  test('مفتاحا SubSource وWyzie الخاطئان لا يُسقطان القائمة — الصمت هو السلوك', async () => {
+    const subtitles = await listed(settings('ss-wy-fail', { ss: 'wrong', wy: 'wrong', n: 3 }), 'movie/tt0000998')
+    assert.equal(subtitles.length, 3)   // المصدر الرئيسي وحده
   })
 
   test('Jimaku يعرض ملف الفانساب للحلقة — ويفهم kitsu مباشرة', async () => {

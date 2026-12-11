@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, test } from 'node:test'
-import { alive, anchorNotes, briefInput, briefPrompt, cacheKey, createBoard, makeBatches, misnamed, readBrief, readNotes, resumeBoard, startHelper, surelyName, systemPrompt } from '../lib/board.mjs'
+import { PROMPT_VERSION, alive, anchorNotes, briefInput, briefPrompt, cacheKey, createBoard, makeBatches, misnamed, notesPrompt, readBrief, readNotes, resumeBoard, startHelper, surelyName, systemPrompt } from '../lib/board.mjs'
 import { mergeReport, monthKey, reportHtml } from '../lib/report.mjs'
 import { clocks, minutesFor, perMinute, projectCost, readable } from '../lib/forecast.mjs'
-import { ConfigError, assertProviderAllowed, decodeConfig, decodeText, encodeConfig, encodeText, normalize, readLimited, readTextLimited, MAX_SUBTITLE_BYTES } from '../lib/config.mjs'
+import { ConfigError, assertProviderAllowed, decodeConfig, decodeSubtitle, decodeText, encodeConfig, encodeText, normalize, readLimited, readTextLimited, MAX_SUBTITLE_BYTES } from '../lib/config.mjs'
 import { failure, freshCaps, loosen, readMap } from '../lib/llm.mjs'
 import { pickLanguage, rank, sourceSettings } from '../lib/sources.mjs'
 import { buildVtt, parseSubtitle, stamp, tidy } from '../lib/subs.mjs'
 import { BRIEF, fake, sampleSrt, startAi } from './mocks.mjs'
 import { byName, embeddedVerdict, markersIn, packRange, parseVideoId, verdictFor } from '../lib/episode.mjs'
-import { applySeriesNames, learnSeriesNames } from '../lib/series.mjs'
+import { MAX_TERMS, SENT_TERMS, applySeriesNames, learnSeriesNames, mergeTerms, termsFor, touchTerms } from '../lib/series.mjs'
 import { isSongCue } from '../lib/subs.mjs'
 import { PACK_MIN_CUES, episodeLabel, packNotice, selectEpisode } from '../lib/pack.mjs'
 import { unzipSubtitle, settleWithin, EXTRA_DEADLINE_MS } from '../lib/extraSources.mjs'
@@ -168,6 +168,18 @@ describe('choosing the subtitle to translate', () => {
   test('a cinema recording is right for a cinema recording', () => assert.equal(order(subs, 'Some.Film.2020.CAM.XviD-GRP.avi'), 'abc'))
   test('a match by the file hash beats the name', () => assert.equal(order([...subs, { url: 'd', lang: 'eng', movieReleaseName: 'whatever', m: 'h' }], 'Some.Film.2020.1080p.BluRay.x264-SPARKS.mkv'), 'dcba'))
 
+  test('a source that says how well it matches is believed, up to a point', () => {
+    // Wyzie answers with a 0–100 score of its own; it is worth up to 40, so it orders the files but never beats a hash
+    const scored = [
+      { url: 'x', lang: 'eng', movieReleaseName: 'Some.Film.2020.1080p.WEB-DL', score: 96 },
+      { url: 'y', lang: 'eng', movieReleaseName: 'Some.Film.2020.1080p.BluRay', score: 20 },
+    ]
+    assert.equal(order(scored, ''), 'xy')
+    assert.equal(order([...scored, { url: 'h', lang: 'eng', movieReleaseName: 'other', m: 'h' }], ''), 'hxy')
+    // the name still counts: a file that matches the viewer's own file name wins over a higher score of an unrelated one
+    assert.equal(order([{ url: 'p', lang: 'eng', movieReleaseName: 'Some.Film.2020.CAM.XviD-GRP', score: 100 }, { url: 'q', lang: 'eng', movieReleaseName: 'Some.Film.2020.CAM.XviD-GRP', score: 0 }], 'Some.Film.2020.CAM.XviD-GRP.avi'), 'pq')
+  })
+
   test('language: the chosen one, else another, never Arabic', () => {
     const langs = (...codes) => codes.map(lang => ({ lang }))
     assert.equal(pickLanguage(langs('spa', 'eng'), 'eng', true), 'eng')
@@ -183,7 +195,7 @@ describe('settings', () => {
   const base = { b: 'https://api.example.com/v1/', k: ' key ', m: ' model-x ' }
 
   test('round trip through the address, with defaults filled in', () => {
-    assert.deepEqual(decodeConfig(encodeConfig(base)), { p: '', b: 'https://api.example.com/v1', k: 'key', m: 'model-x', r: '', src: 'eng', any: true, warm: true, pn: true, sdh: true, nm: true, cf: true, gd: true, pk: true, nt: true, na: false, ca: false, ex: '', fb: '', fk: '', fm: '', sd: '', jm: '', n: 2, wait: 50, bs: 80, cc: 4 })
+    assert.deepEqual(decodeConfig(encodeConfig(base)), { p: '', b: 'https://api.example.com/v1', k: 'key', m: 'model-x', r: '', src: 'eng', any: true, warm: true, pn: true, sdh: true, nm: true, cf: true, gd: true, pk: true, nt: true, na: false, ca: false, ex: '', fb: '', fk: '', fm: '', sd: '', jm: '', ss: '', wy: '', rt: 0, n: 2, wait: 50, bs: 80, cc: 4 })
     assert.equal(normalize({ ...base, nt: 0 }).nt, false)
     // the chosen provider is kept so the page comes back on it; anything else is dropped
     assert.equal(normalize({ ...base, p: 'openai' }).p, 'openai')
@@ -1300,6 +1312,118 @@ describe('the monthly report (idea 38)', () => {
     assert.ok(page.length > 500 && page.includes('<html'))
     const noUsage = reportHtml({ episodes: 1, tv: 0, film: 1, lines: 10, requests: 1, tokensP: 0, tokensC: 0, withUsage: 0, hits: 0 }, 'نوفمبر 2026')
     assert.match(noUsage, /ما يرسل إحصاءات/)
+  })
+})
+
+describe('نسخة البرومبت: الحفظ لا يخدم ترجمة قديمة بصمت', () => {
+  // The translation that is kept is tied to these three prompts and to PROMPT_VERSION. Editing a prompt without raising
+  // the number means a stored translation made under the old wording keeps being served, with no sign that the wording
+  // changed. This test is the sign: it hashes the prompts and pins the hash to the number.
+  const prompts = () => [
+    systemPrompt({ from: 'English', about: 'a film' }),
+    briefPrompt({ from: 'English', about: 'a film' }, false),
+    notesPrompt(),
+  ]
+
+  const digest = async text => {
+    const bytes = new TextEncoder().encode(text)
+    let hex = ''
+    for (const byte of new Uint8Array(await crypto.subtle.digest('SHA-256', bytes), 0, 8)) hex += byte.toString(16).padStart(2, '0')
+    return hex
+  }
+
+  test('the prompts are the ones PROMPT_VERSION counts, and the cache key carries the number', async () => {
+    const print = await digest(prompts().join('\u0000'))
+    // Raising PROMPT_VERSION means updating this line in the same commit — that is the point of the test
+    const PINNED = { version: 3, hash: '56d1e8cfa99e2f4e' }
+    assert.equal(PROMPT_VERSION, PINNED.version, 'PROMPT_VERSION and the prompts changed together: update PINNED after raising the number')
+    assert.equal(print, PINNED.hash)
+    // the three prompts are all that a stored translation depends on: any edit shows up in the hash
+    assert.notEqual(await digest([prompts()[0], prompts()[1], notesPrompt() + ' '].join('\u0000')), print)
+    // and the key the store uses names the version, so a new version is a new translation
+    const key = await cacheKey(['url', 'id', 'host', 'model', true, true, true, true, PROMPT_VERSION])
+    assert.equal(key.length, 32)
+  })
+})
+
+describe('ذاكرة مصطلحات العمل: لا تصير عبئًا مهما كثرت الحلقات', () => {
+  test('the caps hold: 30 per work, 10 sent, the weakest dropped first', () => {
+    // forty terms of one episode: only thirty are kept, and never more
+    const many = Array.from({ length: 40 }, (_, i) => ({ term: `term${i}`, arabic: `مصطلح${i}` }))
+    const kept = mergeTerms(null, many)
+    assert.equal(kept.terms.length, MAX_TERMS)
+    assert.equal(MAX_TERMS, 30)
+
+    // a second episode adds terms: the cap still holds, so nothing grows without end
+    const later = mergeTerms(kept, [{ term: 'newcomer', arabic: 'قادم' }])
+    assert.equal(later.terms.length, MAX_TERMS)
+    assert.ok(later.terms.some(entry => entry.term === 'newcomer'))
+
+    // the wording chosen first is the one kept: the same term is never rewritten
+    const again = mergeTerms(later, [{ term: 'newcomer', arabic: 'وارد' }])
+    assert.equal(again.terms.find(entry => entry.term === 'newcomer').arabic, 'قادم')
+
+    // only the terms that occur are sent, at most ten, most used first
+    const stored = { terms: Array.from({ length: 15 }, (_, i) => ({ term: `t${i}`, arabic: `م${i}`, uses: i, last: 1 })) }
+    const text = Array.from({ length: 15 }, (_, i) => `t${i}`).join(' ')
+    const sent = termsFor(stored, text)
+    assert.equal(sent.length, SENT_TERMS)
+    assert.equal(sent[0].term, 't14')          // the most used is first
+    assert.equal(termsFor(stored, 'nothing here').length, 0)
+
+    // using a term keeps the list honest: the count goes up, so the ranking is by real use
+    const touched = touchTerms({ terms: [{ term: 'wall', arabic: 'سور', uses: 1, last: 0 }] }, 'Behind the wall.')
+    assert.equal(touched.terms[0].uses, 2)
+  })
+})
+
+describe('ملف الترجمة: ترميزه وتموضع أسطره', () => {
+  test('a UTF-8 file is decoded exactly as before, byte for byte', () => {
+    const text = '1\n00:00:01,000 --> 00:00:02,000\nمرحباً بالعالم\n'
+    assert.equal(decodeSubtitle(new TextEncoder().encode(text)), text)
+    // a byte order mark is not part of the text
+    const withBom = new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode(text)])
+    assert.equal(decodeSubtitle(withBom), text)
+  })
+
+  test('UTF-16 and the legacy Arabic/European code pages come out readable', () => {
+    // UTF-16LE with a byte order mark
+    const ascii = 'Hello مرحبا'
+    const bytes = new Uint8Array(2 + ascii.length * 2)
+    bytes[0] = 0xFF; bytes[1] = 0xFE
+    const view = new DataView(bytes.buffer)
+    ;[...ascii].forEach((char, i) => view.setUint16(2 + i * 2, char.charCodeAt(0), true))
+    assert.equal(decodeSubtitle(bytes), ascii)
+    // windows-1256 bytes of "مرحبا"
+    assert.equal(decodeSubtitle(new Uint8Array([0xE3, 0xD1, 0xCD, 0xC8, 0xC7])), 'مرحبا')
+    // windows-1252 "été" — read as UTF-8 this would be noise
+    assert.equal(decodeSubtitle(new Uint8Array([0xE9, 0x74, 0xE9])), 'été')
+    // plain ASCII is never mistaken for another page
+    const plain = new TextEncoder().encode('1\n00:00:01,000 --> 00:00:02,000\nHello\n')
+    assert.equal(decodeSubtitle(plain), new TextDecoder('utf-8').decode(plain))
+  })
+
+  test('a sign at the top of an ASS file keeps its place; everything uncertain is dropped as before', () => {
+    const one = raw => tidy(parseSubtitle(`1\n00:00:01,000 --> 00:00:02,000\n${raw}\n`))[0]
+    assert.equal(one('{\\an8}Sign text').top, true)
+    assert.equal(one('{\\an7}Sign text').top, true)
+    assert.equal(one('{\\an9}Sign text').top, true)
+    assert.equal(one('{\\an2}Normal line').top, undefined)
+    assert.equal(one('{\\an5}Middle of the frame').top, undefined)
+    assert.equal(one('{\\pos(320,100)}Top sign').top, true)
+    assert.equal(one('{\\pos(320,900)}Bottom line').top, undefined)
+    assert.equal(one('{\\pos(320,540)}Middle').top, undefined)
+    assert.equal(one('{\\move(10,0.2,20,0.9)}Move through the top').top, true)
+    // anything malformed keeps today's behaviour: the codes go, no placement is invented
+    assert.equal(one('{\\an9x}Broken').top, undefined)
+    assert.equal(one('{\\pos(a,b)}Broken').top, undefined)
+    assert.equal(one('{\\an8x}Broken').text, 'Broken')
+    // a value the model can still read as a number is read; anything else is not guessed at
+    assert.equal(one('{\\pos(320,100,5)}Extra argument').top, true)
+    assert.equal(one('{\\an8}')?.text ?? undefined, undefined)   // nothing left to show: the cue goes
+    // a plain file is untouched
+    const plain = one('Hello there')
+    assert.deepEqual(plain, { start: 1, end: 2, text: 'Hello there' })
   })
 })
 

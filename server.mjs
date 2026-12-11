@@ -48,6 +48,9 @@ const store = {
   putProgress: async () => {},
   // The name dictionary of a show (ideas 14 + 17): one small JSON per show
   getNames: key => readFile(join(cacheDir(), `series-${key}.json`), 'utf8').then(JSON.parse, () => null),
+  // the work's kept terms (a show's wording from episode to episode): one small JSON file per work
+  getTerms: key => readFile(join(cacheDir(), `terms-${key}.json`), 'utf8').then(JSON.parse, () => null),
+  putTerms: (key, data) => writeFile(join(cacheDir(), `terms-${key}.json`), JSON.stringify(data)),
   async putNames(key, data) {
     await writeAtomic(join(cacheDir(), `series-${key}.json`), JSON.stringify(data))
   },
