@@ -101,7 +101,7 @@ const toRequest = async req => {
 
 // A held subtitle is sent piece by piece as the app writes it
 const send = async (response, req, res) => {
-  res.writeHead(response.status, Object.fromEntries(response.headers))
+  res.writeHead(response.status, Object.fromEntries(response.headers.entries()))
   if (!response.body || req.method === 'HEAD') {
     response.body?.cancel().catch(() => {})
     return res.end()

@@ -2720,7 +2720,7 @@ var packNotice = (result) => {
 };
 
 // lib/app.mjs
-var VERSION = "0.9.8.9";
+var VERSION = "0.9.9.0";
 var CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS" };
 var VTT = "text/vtt; charset=utf-8";
 var HEADER = "WEBVTT\n\n";
@@ -2744,17 +2744,20 @@ var originOf = (request, env) => {
   const scheme = rawScheme.replace(/:+$/, "");
   return `${scheme === "http" || scheme === "https" ? scheme : url.protocol.replace(/:+$/, "")}://${host}`;
 };
-var manifest = (origin, configured, hasLogo) => ({
+var manifest = (origin, segment, hasLogo) => ({
+  // segment is the settings part of the address, or null when there are none
   id: "community.tarjuman.arabic-ai",
   version: VERSION,
-  name: configured ? "Tarjuman AI | ترجمان" : "Tarjuman AI | ترجمان (بلا إعدادات)",
-  description: configured ? "ترجمة عربية بالذكاء الاصطناعي: تجلب الترجمة المطابقة لملفك وتترجمها إلى العربية بمفتاحك الخاص." : "هذه النسخة مثبّتة بلا إعدادات فلا تترجم. افتح صفحة الإعدادات، املأها، انسخ الرابط، وثبّته بدل هذه النسخة.",
+  name: segment ? "Tarjuman AI | ترجمان" : "Tarjuman AI | ترجمان (بلا إعدادات)",
+  description: segment ? "ترجمة عربية بالذكاء الاصطناعي: تجلب الترجمة المطابقة لملفك وتترجمها إلى العربية بمفتاحك الخاص." : "هذه النسخة مثبّتة بلا إعدادات فلا تترجم. افتح صفحة الإعدادات، املأها، انسخ الرابط، وثبّته بدل هذه النسخة.",
   ...hasLogo ? { logo: `${origin}/logo.png` } : {},
   resources: ["subtitles"],
   types: ["movie", "series"],
   idPrefixes: ["tt", "kitsu", "mal", "anilist"],
   catalogs: [],
-  behaviorHints: { configurable: true, configurationRequired: !configured }
+  // The settings page of THIS installed addon, said outright: Stremio and Nuvio open this from the gear button, and a
+  // page that starts from the viewer's own settings is the difference between "configure" and "a blank form".
+  behaviorHints: { configurable: true, configurationRequired: !segment, configurationUrl: `${origin}/${segment ? `${segment}/` : ""}configure` }
 });
 var messageTrack = (message) => buildVtt(Array.from({ length: 120 }, (_, i) => ({ start: 0.5 + i * 90, end: 8.5 + i * 90, text: message, rtl: true, top: true })));
 var NOTICES = {
@@ -2819,6 +2822,7 @@ var createApp = (platform) => {
   const fast = () => env("FAST_RETRIES") === "1";
   const llmOf = (cfg) => ({ baseUrl: cfg.b, apiKey: cfg.k, model: cfg.m, effort: cfg.r, concurrency: Math.min(cfg.cc, limits.maxConcurrency) });
   const SAVED = /^[A-Za-z0-9_-]{22}$/;
+  const recentShorts = [];
   const b64url = (bytes) => {
     let binary = "";
     for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -2833,33 +2837,122 @@ var createApp = (platform) => {
     throw new Error("could not find a free link");
   };
   const settingsKey = async (id) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id)))).slice(0, 22);
+  const configForm = (cfg, id) => {
+    const field = (label, name, value, type = "text", extra = "") => `<label>${label}<input name="${name}" type="${type}" value="${escapeHtml(String(value ?? ""))}" dir="ltr" ${extra}></label>`;
+    const check = (name, label, on) => `<label class="c"><input type="checkbox" name="${name}" value="1" ${on ? "checked" : ""}> ${label}</label>`;
+    const choices = ["gemini", "openrouter", "openai", "custom"].map((name) => `<label class="c"><input type="radio" name="p" value="${name}" ${cfg.p === name || name === "custom" && !["gemini", "openrouter", "openai"].includes(cfg.p) ? "checked" : ""}> ${name}</label>`).join("");
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ترجمان — إعدادات الرابط</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body { font-family: system-ui, 'Segoe UI', Tahoma, sans-serif; background:#101418; color:#e8eaed; margin:0; padding:20px; line-height:1.7 }
+main { max-width: 760px; margin: auto } h1 { color:#ffd56a; font-size: 21px } h2 { color:#ffd56a; font-size: 16px; margin: 22px 0 8px }
+label { display:block; margin: 10px 0; font-size: 14px } input[type=text], input[type=password], input[type=number], select { width:100%; box-sizing:border-box; padding:9px 10px; margin-top:5px; border-radius:9px; border:1px solid #2a3138; background:#171d23; color:#e8eaed }
+label.c { display:inline-block; margin-inline-end: 16px } .c input { width:auto; margin-inline-end:6px }
+button { background:#ffd56a; color:#101418; border:0; border-radius:10px; padding:12px 20px; font-size:16px; font-weight:700; margin-top:16px }
+.n { border-inline-start:3px solid #ffd56a; background:#171d23; padding:8px 12px; border-radius:8px; font-size:13px; color:#9aa5ad }
+</style></head><body><main>
+<h1>إعدادات ترجمان — ${escapeHtml(id)}</h1>
+<p class="n">هذه الصفحة بلا JavaScript عمدًا، لتعمل في أي متصفّح داخلي. الحفظ يحدّث نفس الرابط القصير.</p>
+<form method="post" action="/api/save">
+<input type="hidden" name="sid" value="${escapeHtml(id)}">
+<h2>المزوّد</h2><div>${choices}</div>
+${field("رابط الخدمة (للمخصّص)", "b", cfg.b)}
+${field("مفتاح API", "k", cfg.k, "password")}
+${field("النموذج", "m", cfg.m)}
+${field("الجهد (r: low/minimal أو فارغ)", "r", cfg.r)}
+<h2>الخيارات</h2>
+<div>${check("any", "أي لغة مصدر", cfg.any)}${check("warm", "ابدأ الترجمة عند عرض القائمة", cfg.warm)}${check("pn", "جهّز الحلقة التالية", cfg.pn)}${check("cf", "لا تُترجم قبل الاختيار الثاني", cfg.cf)}${check("sdh", "استبعد وصف الأصوات", cfg.sdh)}${check("nm", "قراءة الأسماء مرة واحدة", cfg.nm)}${check("nt", "ملاحظات المترجم", cfg.nt)}${check("gd", "حارس الحلقة الخطأ", cfg.gd)}${check("pk", "افصل حزم الحلقات", cfg.pk)}${check("na", "اكتفِ بالعربي الجاهز", cfg.na)}${check("ca", "قارن العربي الجاهز", cfg.ca)}</div>
+<h2>مصادر إضافية</h2>
+${field("مفتاح SubDL", "sd", cfg.sd, "password")}
+${field("مفتاح Jimaku", "jm", cfg.jm, "password")}
+${field("رابط بوب كورن نوتس", "ex", cfg.ex)}
+<h2>ضبط الطلبات</h2>
+${field("سطور لكل طلب (bs)", "bs", cfg.bs, "number")}
+${field("طلبات متزامنة (cc)", "cc", cfg.cc, "number")}
+${field("ن الترجمة (n)", "n", cfg.n, "number")}
+${field("انتظار (wait)", "wait", cfg.wait, "number")}
+<button type="submit">💾 حفظ الإعدادات</button>
+</form>
+</main></body></html>`;
+  };
+  const configFormHtml = (cfg, id) => platform.page.replace("<!--NOTICE-->", "").replace("<head>", `<head>
+<script>history.replaceState(null, '', '${escapeHtml(`/${id}/edit`)}')</script>`);
+  const playerAddons = () => String(env("PLAYER_ADDONS") || "").split(",").map((entry) => entry.trim()).filter(Boolean);
+  const configAddon = (ref) => {
+    const named = playerAddons().find((entry) => /^https?:\/\//.test(entry));
+    if (named) return named;
+    try {
+      const host = new URL(ref).host;
+      const last = recentShorts.filter((entry) => entry.host === host).at(-1);
+      if (last) return `${new URL(ref).protocol}//${host}/${last.id}`;
+    } catch {
+    }
+    return "";
+  };
+  const savedPage = (id, error, cfg) => {
+    const clean = (value) => escapeHtml(String(value || "").replace(/[<>"']/g, ""));
+    const manifest2 = id ? `${id}/manifest.json` : "";
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>ترجمان — حفظ الإعدادات</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body { font-family: system-ui, 'Segoe UI', Tahoma, sans-serif; background:#101418; color:#e8eaed; margin:0; padding:24px; line-height:1.8 }
+main { max-width: 720px; margin: auto } h1 { color:#ffd56a; font-size: 22px }
+.ok { border:1px solid #2f6f58; background:#12241d; border-radius:12px; padding:14px 16px }
+.bad { border:1px solid #7a3b3b; background:#241414; border-radius:12px; padding:14px 16px }
+code { direction:ltr; unicode-bidi:embed; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:13px; word-break: break-all }
+a { color:#7fc4ff }
+</style></head><body><main>
+<h1>ترجمان — ${error ? "لم تُحفظ الإعدادات" : "حُفظت الإعدادات"}</h1>
+${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure">→ رجوع إلى الإعدادات</a></p>` : `<div class="ok"><p>رابطك القصير (ثبّته مرة واحدة، وكل حفظ بعده يحدّث نفس الرابط):</p>
+     <p><code>${clean(manifest2)}</code></p>
+     <p>النموذج: <code>${clean(cfg?.m)}</code></p></div>
+     <p><a href="./${clean(id)}/configform">→ تعديل الإعدادات لاحقًا</a></p>`}
+</main></body></html>`;
+  };
   const loadSettings = async (id) => {
     if (!settingsReady() || !SAVED.test(id)) return json(404, { ok: false, error: "هذا الرابط غير معروف على هذا الخادم" }, { "cache-control": "no-store" });
     const saved = await store.getSettings(await settingsKey(id)).catch(() => null);
     if (!saved) return json(404, { ok: false, error: "هذا الرابط غير معروف على هذا الخادم" }, { "cache-control": "no-store" });
     return json(200, { ok: true, settings: normalize(saved) }, { "cache-control": "no-store" });
   };
+  const FLAGS = ["any", "warm", "pn", "cf", "sdh", "nm", "gd", "pk", "nt", "na", "ca"];
+  const STRINGS = ["b", "k", "m", "r", "src", "fb", "fk", "fm", "sd", "jm", "ex", "sid"];
+  const settingsFromForm = (params) => {
+    const form = { p: params.get("p") || "custom" };
+    for (const name of FLAGS) form[name] = params.get(name) ? 1 : 0;
+    for (const name of STRINGS) form[name] = params.get(name) || "";
+    for (const name of ["n", "wait", "bs", "cc"]) form[name] = params.get(name) || void 0;
+    return form;
+  };
   const saveSettings = async (request) => {
-    if (!settingsReady()) return json(200, { ok: false, error: "هذا الخادم لا يحفظ روابط: استخدم الرابط الطويل." });
+    const form = String(request.headers.get("content-type") || "").includes("application/x-www-form-urlencoded");
+    const failWith = (message, status = 200) => form ? respond(status, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, savedPage(null, message)) : json(status, { ok: false, error: message });
+    if (!settingsReady()) return failWith("هذا الخادم لا يحفظ روابط: استخدم الرابط الطويل.");
     let cfg;
     let wanted = "";
     try {
       const body = await request.text();
       if (body.length > 8e3) throw new ConfigError("الإعدادات أكبر من المتوقع");
-      const raw = JSON.parse(body);
+      const raw = form ? settingsFromForm(new URLSearchParams(body)) : JSON.parse(body);
       wanted = String(raw?.sid || "");
       cfg = normalize(raw);
       await assertProviderAllowed(cfg.b, { allowLocal: allowLocal(), lookup: platform.lookup });
       if (cfg.fb) await assertProviderAllowed(cfg.fb, { allowLocal: allowLocal(), lookup: platform.lookup });
     } catch (error) {
-      return json(200, { ok: false, error: error instanceof ConfigError ? error.message : "الإعدادات غير مقروءة" });
+      return failWith(error instanceof ConfigError ? error.message : "الإعدادات غير مقروءة");
     }
     try {
       const id = SAVED.test(wanted) ? wanted : await settingsId();
       await store.putSettings(await settingsKey(id), cfg);
+      let host = new URL(request.url).host;
+      try {
+        host = new URL(String(request.headers.get("origin") || request.headers.get("referer") || request.url)).host;
+      } catch {
+      }
+      recentShorts.push({ id, host, at: Date.now() });
+      while (recentShorts.length > 24) recentShorts.shift();
+      if (form) return respond(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, savedPage(id, null, cfg));
       return json(200, { ok: true, id });
     } catch {
-      return json(200, { ok: false, error: "تعذّر حفظ الإعدادات على هذا الخادم. جرّب مرة ثانية أو استخدم الرابط الطويل." });
+      return failWith("تعذّر حفظ الإعدادات على هذا الخادم. جرّب مرة ثانية أو استخدم الرابط الطويل.");
     }
   };
   const backupFor = (cfg) => cfg.fb && cfg.fk && cfg.fm ? { baseUrl: cfg.fb, apiKey: cfg.fk, model: cfg.fm, effort: cfg.r, concurrency: 1 } : null;
@@ -3423,13 +3516,19 @@ ${lines.join("\n").slice(0, 6e3)}
     if (pathname === "/api/test" && method === "POST") return handleTest(request);
     if (pathname === "/api/save" && method === "POST") return saveSettings(request);
     if (pathname === "/api/settings" && method === "GET") return loadSettings(new URL(request.url).searchParams.get("id") || "");
+    if (pathname === "/api/player-addon" && method === "GET") return json(200, { addons: playerAddons() }, { "cache-control": "no-store" });
+    if (pathname === "/api/config-addon" && method === "GET") return json(200, { address: configAddon(new URL(request.url).searchParams.get("ref") || "") }, { "cache-control": "no-store" });
     if (method !== "GET" && method !== "HEAD") return text(405, "method not allowed");
     if (pathname === "/" || pathname === "/configure") return html();
-    if (pathname === "/manifest.json") return json(200, manifest(originOf(request, env), false, platform.hasLogo));
+    if (pathname === "/manifest.json") return json(200, manifest(originOf(request, env), null, platform.hasLogo));
     if (pathname === "/health") return json(200, { ok: true, version: VERSION });
     if (pathname === "/api/status") return handleStatus();
     if (pathname === "/logo.png" && platform.hasLogo) return respond(200, { "content-type": "image/png", "cache-control": "public, max-age=86400" }, platform.logo());
     const [, segment, ...rest] = pathname.split("/");
+    if (rest.length === 1 && rest[0] === "configure" && SAVED.test(segment) && settingsReady()) {
+      const saved = await store.getSettings(await settingsKey(segment)).catch(() => null);
+      if (saved) return respond(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }, configFormHtml(normalize(saved), segment));
+    }
     if (rest.length === 1 && rest[0] === "configure") return html();
     if (segment === "subtitles" && (rest.length === 2 || rest.length === 3) && rest.at(-1).endsWith(".json")) return noticeList(originOf(request, env), "setup");
     if (segment === "notice" && rest.length === 1 && rest[0].endsWith(".vtt") && Object.hasOwn(NOTICES, rest[0].slice(0, -4))) return vtt(messageTrack(NOTICES[rest[0].slice(0, -4)][1]), false);
@@ -3439,7 +3538,12 @@ ${lines.join("\n").slice(0, 6e3)}
     const isReady = rest[0] === "r" && rest.length === 2 && rest[1].endsWith(".vtt");
     const isReport = rest.length === 1 && rest[0] === "report";
     const isEdit = rest.length === 1 && rest[0] === "edit";
-    if (!isManifest && !isList && !isTrack && !isReady && !isReport && !isEdit) return text(404, "not found");
+    const isForm = rest.length === 1 && rest[0] === "configform";
+    if (!isManifest && !isList && !isTrack && !isReady && !isReport && !isEdit && !isForm) return text(404, "not found");
+    if (isForm && SAVED.test(segment) && settingsReady()) {
+      const saved = await store.getSettings(await settingsKey(segment)).catch(() => null);
+      if (saved) return respond(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" }, configForm(normalize(saved), segment));
+    }
     if (isEdit && SAVED.test(segment) && settingsReady()) {
       const saved = await store.getSettings(await settingsKey(segment)).catch(() => null);
       if (saved) return html();
@@ -3462,7 +3566,7 @@ ${lines.join("\n").slice(0, 6e3)}
       }
     }
     if (isEdit) return text(404, "not found");
-    if (isManifest) return json(200, manifest(originOf(request, env), true, platform.hasLogo));
+    if (isManifest) return json(200, manifest(originOf(request, env), segment, platform.hasLogo));
     if (isReport) return handleReport();
     if (isReady) return handleReady(request, ctx, cfg, rest[1].slice(0, -4));
     if (isTrack) return handleTrack(request, ctx, cfg, rest[1].slice(0, -4));
@@ -3607,6 +3711,7 @@ var configure_default = `<!doctype html>
 
   <p class="notice" style="margin-top:16px">Stremio لا يسلّم الإضافات ملف الفيديو، فلا يمكن قراءة الترجمة المدمجة بداخله. البديل هنا هو الترجمة نفسها من OpenSubtitles، مطابقةً لملفك قدر الإمكان.</p>
 
+  <form id="form" method="post" action="/api/save">
   <section>
     <h2><span class="step">1</span>مزوّد الذكاء الاصطناعي</h2>
     <div class="providers" role="radiogroup" aria-label="المزوّد">
@@ -3738,6 +3843,8 @@ var configure_default = `<!doctype html>
     <p class="hint" style="margin:10px 0 0">الأنمي: ترجمان صار يفهم معرّفات كتالوجات الأنمي (Kitsu وMyAnimeList وAniList) إلى جانب tt<imdb>، فأي أنمي تنزله من أي كتالوج تطلع له ترجمات بعد.</p>
   </section>
 
+  </form>
+
   <section>
     <h2><span class="step">3</span>جرّب ثم ثبّت</h2>
     <ul class="status" id="status" aria-live="polite" hidden></ul>
@@ -3759,7 +3866,8 @@ var configure_default = `<!doctype html>
         <a class="button" id="web" target="_blank" rel="noopener">Stremio Web ↗</a>
         <a class="button" id="report" target="_blank" rel="noopener">تقرير هذا الشهر</a>
       </div>
-      <p class="hint" style="margin:12px 0 0"><b>في Nuvio:</b> انسخ الرابط، ثم في صفحة الإضافات (Addons) ألصقه في خانة Addon URL واضغط Install Addon للتثبيت. الصق الرابط الطويل الذي ينسخه الزر، لا عنوان هذه الصفحة.</p>
+      <p class="hint" style="margin:12px 0 0"><b>في Nuvio:</b> انسخ الرابط، ثم في صفحة الإضافات (Addons) ألصقه في خانة Addon URL واضغط Install Addon للتثبيت. الصق الرابط الذي ينسخه الزر، لا عنوان هذه الصفحة.</p>
+      <p class="hint" style="margin:8px 0 0"><b>زر الإعدادات (⚙ Configure) في Nuvio:</b> يفتح الصفحة <b>بلا إعداداتك</b> — هذا سلوك Nuvio نفسه لأنه لا يمرّر رابط الإضافة للصفحة. لذلك بعد أي تعديل اضغط <b>«حفظ الإعدادات»</b> وانسخ الرابط، وحدّث الإضافة به في Nuvio. ولو ظهرت لك صفحة فارغة تمامًا، فالسبب غالبًا أن Nuvio يفتحها في متصفّح داخلي قديم: افتح الرابط في متصفّح الجوال (Chrome/Safari) وستعمل الإعدادات كاملة.</p>
       <p class="hint" style="margin:8px 0 0"><b>لتعديل إعداد لاحقًا:</b> اضغط <b>«حفظ الإعدادات ورابط قصير»</b> فوق، فيعطيك رابطًا قصيرًا مثل <code dir="ltr">…/AbCdEfGhJkLmNoPqRsTuVw/manifest.json</code>. ثبّته مرة واحدة، وبعدها افتح <b>«تعديل»</b> من هذا الصندوق، عدّل ما تريد، واحفظ — <b>نفس الرابط يبقى شغّالًا</b> ولا تحتاج تعيد التثبيت. (بدون الحفظ يبقى الرابط الطويل يعمل، لكن كل تعديل يولّد رابطًا جديدًا.)</p>
     </div>
   </section>
@@ -3842,10 +3950,79 @@ var configure_default = `<!doctype html>
   let savedHash = ''        // the form as it was when that link was saved or loaded: a difference means unsaved changes
   const SHORT_ID = /^[A-Za-z0-9_-]{22}$/
   const SAVED_PATH = id => SHORT_ID.test(String(id || ''))
+
+  // The addon's address as the player has it stored, when this page was opened from the player's own settings button.
+  // Players keep it in localStorage (the web app) or hand it to the webview in its address; this only reads, never writes.
+  const playerKeys = ['addonURL', 'addonUrl', 'addons', 'installedAddons', 'stremio-addons', 'nuvio-addons', 'nuvio:addons']
+  const addressesIn = value => {
+    if (typeof value === 'string') return /^https?:\\/\\/[^\\s"']+/.test(value) ? [value] : (value.match(/https?:\\/\\/[^\\s"',}]+/g) || [])
+    if (Array.isArray(value)) return [].concat(...value.map(addressesIn))
+    if (value && typeof value === 'object') return [].concat(...Object.values(value).map(addressesIn))
+    return []
+  }
+  const addonFromPlayer = async () => {
+    const mine = address => /tarjuman|community\\.tarjuman/.test(address)
+    // 1) the page was given the addon's address by the player
+    const direct = new URLSearchParams(location.search)
+    for (const name of ['addonUrl', 'addon', 'url', 'manifest', 'addonURL']) {
+      const value = direct.get(name)
+      if (value && mine(value)) return value.replace(/\\/manifest\\.json$/, '').replace(/\\/+$/, '')
+    }
+    // 2) the player's own store, in the web app or in the webview's localStorage
+    try {
+      for (const key of playerKeys) {
+        const found = addressesIn(JSON.parse(localStorage.getItem(key) || 'null')).find(mine)
+        if (found) return found.replace(/\\/manifest\\.json$/, '').replace(/\\/+$/, '')
+      }
+    } catch {}
+    // 3) asked of this server: the player installed it here, so its address is the one this server handed out
+    try {
+      const answer = await (await fetch(\`/api/player-addon?ref=\${encodeURIComponent(location.href)}\`)).json()
+      const found = (answer.addons || []).find(mine) || (answer.addons || [])[0]
+      if (found) return found.replace(/\\/manifest\\.json$/, '').replace(/\\/+$/, '')
+    } catch {}
+    return ''
+  }
+  // …/ <segment or id> /manifest.json  →  the settings part; a saved link is read from the server later
+  const addonSettingsSegment = address => {
+    try {
+      const [, part] = new URL(address).pathname.split('/')
+      if (!part || part === 'manifest.json' || part === 'configure') return ''
+      if (SHORT_ID.test(part)) return part
+      decode(part)   // a long link: readable as it stands
+      return part
+    } catch { return '' }
+  }
   const shortAddress = id => \`\${location.protocol}//\${location.host}/\${id}/manifest.json\`
   const isClean = () => Boolean(savedId) && JSON.stringify(settings()) === savedHash
 
+  // A browser with no script posts the form's own fields. They carry no names (the page works from ids), so they are
+  // mirrored here into named hidden inputs: the same form then reaches /api/save, with or without the script.
+  const MIRROR_STRINGS = ['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex']
+  const MIRROR_FLAGS = ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']
+  const MIRROR_NUMBERS = ['n', 'wait', 'bs', 'cc']
+  const mirror = () => {
+    const form = $('form')
+    const named = name => form.querySelector(\`input[data-name="\${name}"]\`)
+    for (const name of [...MIRROR_STRINGS, ...MIRROR_NUMBERS, ...MIRROR_FLAGS, 'sid', 'p']) {
+      let input = named(name)
+      if (!input) {
+        input = document.createElement('input')
+        input.type = 'hidden'
+        input.setAttribute('data-name', name)
+        input.name = name
+        form.appendChild(input)
+      }
+      const value = name === 'p' ? provider()
+        : name === 'sid' ? (savedId || '')
+        : MIRROR_FLAGS.includes(name) ? ($(name).checked ? '1' : '')
+        : $(name).value
+      input.value = value
+    }
+  }
+
   const update = () => {
+    try { mirror() } catch {}
     const current = settings()
     keep(savedId ? { ...current, sid: savedId } : current)
     const missing = problem(current)
@@ -3871,7 +4048,7 @@ var configure_default = `<!doctype html>
   // The box under the buttons: the short link, a copy button, and a way back to this page later
   const paintSaved = message => {
     const box = $('saved')
-    if (!savedId) { box.hidden = true; box.replaceChildren(); return }
+    if (!savedId) { box.hidden = true; fill(box, []); return }
     const clean = isClean()
     const note = Object.assign(document.createElement('p'), { className: 'hint', style: 'margin:0 0 8px' })
     note.textContent = message
@@ -3879,14 +4056,14 @@ var configure_default = `<!doctype html>
     const row = Object.assign(document.createElement('div'), { className: 'actions', style: 'margin-top:0' })
     const copy = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'نسخ الرابط القصير' })
     copy.addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(shortAddress(savedId)) } catch {}
+      await copyText(shortAddress(savedId))
       copy.textContent = 'تم النسخ ✓'
       setTimeout(() => { copy.textContent = 'نسخ الرابط القصير' }, 1800)
     })
     const edit = Object.assign(document.createElement('a'), { className: 'button', target: '_blank', rel: 'noopener', textContent: 'تعديل الرابط لاحقًا', href: \`\${location.protocol}//\${location.host}/\${savedId}/edit\` })
     const install = Object.assign(document.createElement('a'), { className: 'button', textContent: 'تثبيت الرابط القصير', href: \`stremio://\${location.host}/\${savedId}/manifest.json\` })
     row.append(copy, install, edit)
-    box.replaceChildren(note, row)
+    fill(box, [note, row])
     box.hidden = false
   }
 
@@ -3910,6 +4087,11 @@ var configure_default = `<!doctype html>
     update()
   }
 
+  // With script the save button saves by itself; without script the form posts the fields (a plain list of names, shaped
+  // like the settings by encodeForm — see boot()). Everything that needs a modern browser is guarded, because the page
+  // is opened inside players' own webviews and an old one must still show a working (if plainer) form.
+  $('form').addEventListener('submit', event => event.preventDefault())
+
   document.querySelectorAll('input[name=provider]').forEach(radio => radio.addEventListener('change', () => usePreset(radio.value)))
   document.querySelectorAll('input:not([name=provider]), select').forEach(field => field.addEventListener('input', update))
   $('model-select').addEventListener('change', () => {
@@ -3928,12 +4110,7 @@ var configure_default = `<!doctype html>
   })
 
   $('copy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText($('link').value)
-    } catch {
-      $('link').select()
-      document.execCommand('copy')
-    }
+    await copyText($('link').value)
     $('copy').textContent = 'تم النسخ ✓'
     setTimeout(() => { $('copy').textContent = 'نسخ الرابط' }, 1800)
   })
@@ -3964,18 +4141,32 @@ var configure_default = `<!doctype html>
       const box = $('saved')
       box.hidden = false
       box.className = 'saved'
-      box.replaceChildren(\`⚠️ \${answer.error || 'تعذّر الحفظ.'}\`)
+      fill(box, [\`⚠️ \${answer.error || 'تعذّر الحفظ.'}\`])
       setTimeout(() => { box.hidden = true }, 6000)
     }
   })
 
   const line = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content })
+  // An older webview has no replaceChildren: setting the children is all this page needs
+  const fill = (node, children) => {
+    if (typeof node.replaceChildren === 'function') return node.replaceChildren(...children)
+    while (node.firstChild) node.removeChild(node.firstChild)
+    for (const child of children) node.appendChild(child)
+  }
+  const copyText = async value => {
+    try {
+      if (navigator.clipboard) return await navigator.clipboard.writeText(value)
+    } catch {}
+    $('link').value = value
+    $('link').select()
+    try { document.execCommand('copy') } catch {}
+  }
 
   $('test').addEventListener('click', async () => {
     const box = $('result')
     box.hidden = false
     box.className = 'result'
-    box.replaceChildren(Object.assign(document.createElement('span'), { className: 'spin' }), ' جارٍ تجربة النموذج…')
+    fill(box, [Object.assign(document.createElement('span'), { className: 'spin' }), ' جارٍ تجربة النموذج…'])
     box.style.display = 'flex'
     box.style.gap = '10px'
     box.style.alignItems = 'center'
@@ -3995,10 +4186,10 @@ var configure_default = `<!doctype html>
         item.append(line('from', pair.from), line('to', pair.to))
         list.append(item)
       }
-      box.replaceChildren(\`✅ يعمل. ردّ النموذج خلال \${answer.seconds} ثانية:\`, list)
+      fill(box, [\`✅ يعمل. ردّ النموذج خلال \${answer.seconds} ثانية:\`, list])
     } else {
       box.className = 'result bad'
-      box.replaceChildren(\`⚠️ \${answer.error}\`)
+      fill(box, [\`⚠️ \${answer.error}\`])
     }
     update()
   })
@@ -4007,18 +4198,34 @@ var configure_default = `<!doctype html>
   fetch('/api/status').then(response => response.json()).then(status => {
     const item = (good, message) => Object.assign(document.createElement('li'), { className: good ? '' : 'bad', textContent: \`\${good ? '✅' : '⚠️'} \${message}\` })
     const stored = status.storage !== 'none'
-    $('status').replaceChildren(
+    fill($('status'), [
       item(stored, stored ? 'التخزين متصل: كل ترجمة تُحفظ ولا تُعاد.' : 'التخزين غير متصل: الترجمة تُعاد في كل مشاهدة. اربط مساحة KV باسم CACHE ثم أعد الرفع.'),
       item(status.source.ok, status.source.ok ? 'مصدر الترجمات يرد من هذا الخادم.' : \`مصدر الترجمات لا يرد من هذا الخادم (\${status.source.status || status.source.error}).\`),
-    )
+    ])
     $('status').hidden = false
   }).catch(() => {})
 
   // Where the form starts: a saved short link asks the server, the player's own link is decoded here, and otherwise
   // this browser's last form is used. (A plain <script> has no top-level await, so this is a function that runs at the end.)
+  // Without script the form posts itself here: the fields come back as plain names, like ?b=…&k=…
+  const fromQuery = () => {
+    const query = new URLSearchParams(location.search)
+    if (!query.get('b')) return null
+    const form = {}
+    const flags = { any: 1, warm: 1, pn: 1, cf: 1, sdh: 1, nm: 1, gd: 1, pk: 1, nt: 1, na: 1, ca: 1 }
+    for (const [key, value] of query) {
+      if (key === 'p') form.p = value
+      else if (flags[key]) form[key] = value ? 1 : 0
+      else if (['n', 'wait', 'bs', 'cc'].includes(key)) form[key] = Number(value)
+      else if (['b', 'k', 'm', 'r', 'src', 'fb', 'fk', 'fm', 'sd', 'jm', 'ex', 'sid'].includes(key)) form[key] = String(value)
+    }
+    return form.p || form.m ? form : null
+  }
+
   const boot = async () => {
     const [, segment, last] = location.pathname.split('/')
-    const queryId = new URLSearchParams(location.search).get('s')
+    const query = new URLSearchParams(location.search)
+    const queryId = query.get('s')
     let saved = null
     let fromServer = false
     if (SAVED_PATH(queryId)) savedId = queryId
@@ -4030,8 +4237,20 @@ var configure_default = `<!doctype html>
         else savedId = null
       } catch { savedId = null }
     }
+    // Returned from a save without script: the saved link is in the address
+    if (!saved && SAVED_PATH(query.get('saved'))) { savedId = query.get('saved'); try { fromQuery() && (saved = fromQuery()) } catch {} }
+    if (!saved) saved = fromQuery()
     // Opened from the player's settings button as /<settings>/configure: the page starts from those settings
     if (!saved && last === 'configure') try { saved = decode(segment) } catch {}
+    // The player handed the addon's own address to this page (Nuvio's webview does): start from that link's settings
+    if (!saved) {
+      const addon = new URLSearchParams(location.search).get('addonUrl') || new URLSearchParams(location.search).get('addon')
+      const part = addon ? addonSettingsSegment(addon) : ''
+      if (part) {
+        if (SHORT_ID.test(part)) savedId = part
+        else try { saved = decode(part) } catch {}
+      }
+    }
     if (!saved) {
       const remembered = kept()
       if (remembered && typeof remembered === 'object') {
@@ -4039,6 +4258,15 @@ var configure_default = `<!doctype html>
         // the link this browser saved last: the address bar has nothing better to offer
         if (!savedId && !last && SHORT_ID.test(String(remembered.sid || ''))) savedId = remembered.sid
       }
+    }
+    // A player that opens a bare /configure instead of the addon's own link (Nuvio does): ask the page it came from for
+    // the addon address, so the form starts from the installed settings rather than from a blank default page.
+    if (!saved && last === 'configure' && (segment === 'configure' || !segment)) {
+      try {
+        const addon = await addonFromPlayer()
+        const settings = addon && addonSettingsSegment(addon)
+        if (settings) { saved = decode(settings) } else if (addon) savedId = addon
+      } catch {}
     }
     if (!saved || typeof saved !== 'object') return usePreset('gemini')
     const name = PRESETS[saved.p] ? saved.p : 'custom'
@@ -4050,6 +4278,15 @@ var configure_default = `<!doctype html>
     showPreset(name)
     // The form as the saved link has it: from now on any difference is an unsaved change
     if (fromServer) savedHash = JSON.stringify(settings())
+  }
+  // Saved without script (the form posted itself): the same box as a script save, filled from the id in the address
+  const savedReturn = new URLSearchParams(location.search).get('saved')
+  if (SAVED_PATH(savedReturn)) {
+    savedId = savedReturn
+    savedHash = JSON.stringify(settings())
+    $('saved').className = 'saved'
+    paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وكل حفظ بعده يحدّث نفس الرابط.')
+    update()
   }
   boot()
 

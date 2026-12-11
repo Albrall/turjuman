@@ -116,7 +116,7 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.8.9' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.0' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -173,6 +173,46 @@ describe('what a player asks first', () => {
     assert.equal((await save({ ...form, b: '' })).ok, false)
   })
 
+  test('the configuration address says where its own settings page is, and the page works without script', async () => {
+    // A player opens configurationUrl (behaviorHints) instead of guessing: a bare /configure, or the addon's own link
+    const bare = await (await get('/manifest.json')).json()
+    assert.equal(bare.behaviorHints.configurationRequired, true)
+    assert.match(bare.behaviorHints.configurationUrl, /\/configure$/)
+
+    const form = { b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
+    const id = (await get('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(form) }).then(r => r.json())).id
+    const linked = await (await get(`/${id}/manifest.json`)).json()
+    assert.equal(linked.behaviorHints.configurationRequired, false)
+    assert.match(linked.behaviorHints.configurationUrl, new RegExp(`/${id}/configure$`))
+
+    // /<id>/configure is the settings page itself (it moves to /<id>/edit so the form fills from the saved link)
+    const own = await get(`/${id}/configure`)
+    assert.equal(own.status, 200)
+    const ownText = await own.text()
+    assert.ok(ownText.includes(`history.replaceState(null, '', '/${id}/edit')`) || ownText.includes('name="sid"'))
+
+    // no script at all: the plain form shows the saved settings and posts back to the same link
+    const plain = await get(`/${id}/configform`)
+    assert.equal(plain.status, 200)
+    const plainText = await plain.text()
+    assert.match(plainText, /<form method="post" action="\/api\/save">/)
+    assert.ok(plainText.includes('name="sid" value="' + id + '"'))
+    assert.ok(plainText.includes('value="ok"'))
+
+    // the form post (no JSON, no fetch) answers with the short link and keeps the same id
+    const posted = await get('/api/save', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...Object.fromEntries(Object.entries(form).map(([k, v]) => [k, String(v)])), sid: id, m: 'ok-shape' }).toString() })
+    assert.equal(posted.status, 200)
+    assert.match(posted.headers.get('content-type'), /text\/html/)
+    const answer = await posted.text()
+    assert.ok(answer.includes(`${id}/manifest.json`))
+    assert.match(answer, /حُفظت الإعدادات/)
+    assert.equal((await (await get(`/api/settings?id=${id}`)).json()).settings.m, 'ok-shape')
+
+    // what a player's own config button can ask for: this server's addon address
+    const player = await (await get(`/api/config-addon?ref=${encodeURIComponent(`${base}/configure`)}`)).json()
+    assert.match(player.address, new RegExp(`^${base}/${id}$`))
+  })
+
   test("the operator's notice on the settings page, when there is one", async () => {
     const plain = await (await get('/')).text()
     assert.ok(!plain.includes('role="alert"') && !plain.includes('<!--NOTICE-->'))
@@ -190,7 +230,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.8.9', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.0', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)
