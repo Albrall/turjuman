@@ -30,6 +30,8 @@ const kvStore = kv => ({
   // The name dictionary of a show (ideas 14 + 17): one small JSON per show, kept indefinitely
   getNames: key => kv.get(`n:${key}`, { type: 'json', cacheTtl: 30 }),
   putNames: (key, data) => kv.put(`n:${key}`, JSON.stringify(data)),
+  getTerms: key => kv.get(`w:${key}`, { type: 'json', cacheTtl: 30 }),
+  putTerms: (key, data) => kv.put(`w:${key}`, JSON.stringify(data)),
   // The monthly ledger (idea 38): one small JSON per month, kept indefinitely
   getReport: key => kv.get(`r:${key}`, { type: 'json', cacheTtl: 30 }),
   putReport: (key, data) => kv.put(`r:${key}`, JSON.stringify(data)),
@@ -50,12 +52,23 @@ const noStore = {
   putProgress: async () => {},
   getNames: async () => null,
   putNames: async () => {},
+  getTerms: async () => null,
+  putTerms: async () => {},
   getReport: async () => null,
   putReport: async () => {},
   getSettings: async () => null,
   putSettings: async () => {},
   probe: async () => false,
 }
+
+// Cloudflare's console: every platform.log line lands in Workers Logs, with the addon's settings kept out of it.
+// The address carries the viewer's key in its settings part, so only the shape of the path is written: /<settings>/t/<id>…
+const masked = line => String(line)
+  .replace(/\/[A-Za-z0-9_-]{40,}\//g, '/<settings>/')
+  .replace(/\/t\/([A-Za-z0-9_-]{10})[A-Za-z0-9_-]+/g, '/t/$1…')
+  .replace(/\/r\/([A-Za-z0-9_-]{10})[A-Za-z0-9_-]+/g, '/r/$1…')
+  .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-…')
+  .slice(0, 300)
 
 const platformFor = env => {
   const setting = name => (typeof env[name] === 'string' ? env[name] : undefined)
@@ -67,6 +80,8 @@ const platformFor = env => {
     hasLogo: true,
     logo: () => (logo ??= Uint8Array.from(atob(logoBase64), char => char.charCodeAt(0))),
     store: env.CACHE?.get ? kvStore(env.CACHE) : noStore,
+    // Until now nothing was written on Cloudflare, so a failure in production had no trace at all
+    log: line => console.log(masked(line)),
     // Free plan: 50 subrequests/request and 30 s after the client leaves. 32 model calls leave a real
     // margin for the source list, the extra providers, the verification downloads and the KV writes.
     // On a paid plan HELPER_BUDGET can be raised again.

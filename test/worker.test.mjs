@@ -78,11 +78,16 @@ describe('on Cloudflare (workerd)', { skip }, () => {
       return { top: timing.endsWith(' line:0'), text: lines.join('\n') }
     })
   }
+  // A cue at the top is a note unless its text is a line of the file: one of the sample's lines is an ASS sign at the
+  // top ({\an8}), and since 0.9.10 it keeps that placement once translated. Notes are the model's own lines.
+  const TRANSLATED = new Set(expected.map((cue, i) => RLM + fake(i + 1)))
+  const FILE_TEXTS = new Set([...expected.map(cue => cue.text), ...TRANSLATED])
   const track = async (worker, path, options) => {
     const response = await worker.get(path, options)
     const cues = read(await response.text())
-    const lines = cues.filter(cue => !cue.top).map(cue => cue.text)
-    return { response, kept: response.headers.get('cache-control'), notes: cues.filter(cue => cue.top), lines, arabic: lines.filter((line, i) => line === RLM + fake(i + 1)).length }
+    const isNote = cue => cue.top && !FILE_TEXTS.has(cue.text)
+    const lines = cues.filter(cue => !isNote(cue)).map(cue => cue.text)
+    return { response, kept: response.headers.get('cache-control'), notes: cues.filter(isNote), lines, arabic: lines.filter(line => TRANSLATED.has(line)).length }
   }
   // The address of the first listed subtitle, as a path
   const firstTrack = async (worker, cfg, title = 'movie/tt0000001') => {
@@ -96,6 +101,21 @@ describe('on Cloudflare (workerd)', { skip }, () => {
     assert.ok(fresh.equals(await readFile(join(ROOT, 'cloudflare', '_worker.js'))), 'cloudflare/_worker.js is out of date: run "npm run build"')
     assert.ok(zipOne('_worker.js', fresh).equals(await readFile(join(ROOT, 'cloudflare', 'tarjuman-cloudflare.zip'))), 'the zip is out of date: run "npm run build"')
     assert.ok(!/\bnode:|\brequire\(|\bprocess\.|\bBuffer\b/.test(script), 'nothing in it needs Node')
+  })
+
+  test('what it logs keeps the settings — and so the key — out of the log', async () => {
+    const worker = await isolate()
+    const lines = []
+    const original = console.log
+    console.log = (...args) => lines.push(args.join(' '))
+    try {
+      // a wrong episode is the kind of failure that is logged, and its page is reached through the settings part
+      await worker.get(`/${settings('ok')}/subtitles/movie/tt0000001.json`).catch(() => {})
+    } finally { console.log = original }
+    for (const line of lines) {
+      assert.ok(!line.includes(settings('ok')), 'the settings segment is never written')
+      assert.match(line, /^[^]*$/)
+    }
   })
 
   test('it answers: the page, the logo, the manifest, and what it can do', async () => {
@@ -140,6 +160,38 @@ describe('on Cloudflare (workerd)', { skip }, () => {
     assert.equal(served.arabic, expected.length)
     assert.equal(callsOf('ok-cf'), BATCHES)
     await second.close()
+  })
+
+  test('«أعد الترجمة»: the same title asks the model again, and the old translation is not deleted', async () => {
+    const persist = await mkdtemp(join(tmpdir(), 'tarjuman-kv-'))
+    // an id of its own: the subtitle list is cached per title, and the first pick of two different links is not the same pick
+    const TITLE = 'movie/tt0000123'
+    const first = await isolate({ persist })
+    const path = await firstTrack(first, settings('ok-cf-redo'), TITLE)
+    const made = await track(first, path)
+    assert.equal(made.arabic, expected.length)
+    assert.equal(callsOf('ok-cf-redo'), BATCHES)
+    await first.close()
+
+    // The link with no counter still finds the stored translation: nothing was thrown away
+    const second = await isolate({ persist })
+    const served = await track(second, path)
+    assert.equal(served.arabic, expected.length)
+    assert.equal(callsOf('ok-cf-redo'), BATCHES, 'the stored translation was served, not asked for again')
+    await second.close()
+
+    // The same title, the same settings, with the counter raised: a new translation is made and stored beside the old one
+    const again = await isolate({ persist })
+    const redoPath = await firstTrack(again, settings('ok-cf-redo', { rt: 1 }), TITLE)
+    await track(again, redoPath)
+    assert.equal(callsOf('ok-cf-redo'), BATCHES * 2, 'the model was asked again from the start')
+    await again.close()
+
+    // A third isolate serves the re-done translation, and the plain link still serves the first one
+    const fourth = await isolate({ persist })
+    assert.equal((await track(fourth, redoPath)).arabic, expected.length)
+    assert.equal(callsOf('ok-cf-redo'), BATCHES * 2)
+    await fourth.close()
   })
 
   test('translating starts when the list is asked for, and goes on after the list was answered', async () => {

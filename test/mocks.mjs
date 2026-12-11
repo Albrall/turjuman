@@ -435,6 +435,58 @@ export const startSubdl = async () => {
   return { url, hits, close: () => new Promise(done => { server.closeAllConnections(); server.close(done) }) }
 }
 
+// SubSource: the shape of the documented API, as a stand-in. A key of "ss-key" is accepted; anything else is 401.
+// Search is by name (the docs name the paths, not the fields), the film's list is by movieId, and the download is a zip.
+export const startSubsource = async () => {
+  const { zipSync, strToU8 } = await import('fflate')
+  const hits = []
+  const server = createServer((req, res) => {
+    const u = new URL(req.url, 'http://x')
+    hits.push(`${req.method} ${u.searchParams.get('q') || u.pathname}${u.search}`)
+    const reply = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(typeof body === 'string' ? body : JSON.stringify(body)) }
+    if (req.headers['x-api-key'] !== 'ss-key') return reply(401, { message: 'Unauthorized' })
+    if (u.pathname === '/api/v1/movies/search') {
+      const query = u.searchParams.get('q') || ''
+      if (/nothing/i.test(query)) return reply(200, { results: [] })
+      return reply(200, { results: [{ movieId: 4242, title: 'The Quiet Film', releaseYear: 2019, type: 'movie' }] })
+    }
+    if (u.pathname === '/api/v1/subtitles') {
+      if (u.searchParams.get('movieId') !== '4242') return reply(404, { message: 'not found' })
+      return reply(200, { subtitles: [
+        { subtitleId: 9001, language: 'english', releaseInfo: 'The.Quiet.Film.2019.1080p.WEB-DL' },
+        { subtitleId: 9002, language: 'french', releaseInfo: 'The.Quiet.Film.2019.FRENCH' },
+      ] })
+    }
+    if (u.pathname === '/api/v1/subtitles/9001/download') {
+      const zip = zipSync({ 'quiet.en.srt': strToU8(sampleSrt(3)) })
+      res.writeHead(200, { 'content-type': 'application/zip' }); res.end(Buffer.from(zip)); return
+    }
+    res.writeHead(404); res.end()
+  })
+  const url = await listen(server)
+  return { url, hits, close: () => new Promise(done => { server.closeAllConnections(); server.close(done) }) }
+}
+
+// Wyzie Subs: one search endpoint, an array of rows with a url, a language code and a rank score
+export const startWyzie = async () => {
+  const hits = []
+  let base = ''
+  const server = createServer((req, res) => {
+    const u = new URL(req.url, 'http://x')
+    hits.push(`${u.pathname}${u.search}`)
+    const reply = (status, body, type = 'application/json') => { res.writeHead(status, { 'content-type': type }); res.end(typeof body === 'string' ? body : JSON.stringify(body)) }
+    if (u.pathname !== '/search') return reply(404, { message: 'not found' })
+    if (u.searchParams.get('key') !== 'wy-key') return reply(401, { message: 'invalid key' })
+    if (u.searchParams.get('id') === 'tt0000777') return reply(200, [])
+    return reply(200, [
+      { url: `${base}/c/abc/id/1?format=srt`, language: 'en', release: 'A.Show.S01E01.1080p', fileName: 'show.en.srt', rank: { score: 95, reasons: [] } },
+      { url: `${base}/c/abc/id/2?format=srt`, language: 'fr', release: 'A.Show.S01E01.FRENCH', fileName: 'show.fr.srt', rank: { score: 40, reasons: [] } },
+    ])
+  })
+  base = await listen(server)
+  return { url: base, hits, close: () => new Promise(done => { server.closeAllConnections(); server.close(done) }) }
+}
+
 const JIMAKU_ASS = '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Are you the one\nDialogue: 0,0:00:04.00,0:00:06.00,Default,,0,0,0,,who fears the Titans\n'
 
 export const startJimaku = async () => {
