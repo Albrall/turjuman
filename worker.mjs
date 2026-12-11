@@ -33,6 +33,9 @@ const kvStore = kv => ({
   // The monthly ledger (idea 38): one small JSON per month, kept indefinitely
   getReport: key => kv.get(`r:${key}`, { type: 'json', cacheTtl: 30 }),
   putReport: (key, data) => kv.put(`r:${key}`, JSON.stringify(data)),
+  // A viewer's own settings behind a short link (no cacheTtl: a save must be readable at once, and the value is small)
+  getSettings: key => kv.get(`s:${key}`, { type: 'json' }),
+  putSettings: (key, data) => kv.put(`s:${key}`, JSON.stringify(data)),
   probe: async () => {
     await kv.get('probe')
     return true
@@ -49,6 +52,8 @@ const noStore = {
   putNames: async () => {},
   getReport: async () => null,
   putReport: async () => {},
+  getSettings: async () => null,
+  putSettings: async () => {},
   probe: async () => false,
 }
 

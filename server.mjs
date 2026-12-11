@@ -56,6 +56,11 @@ const store = {
   async putReport(key, data) {
     await writeAtomic(join(cacheDir(), `report-${key}.json`), JSON.stringify(data))
   },
+  // A viewer's own settings behind a short link: one small JSON per link, written atomically like the rest
+  getSettings: key => readFile(join(cacheDir(), `settings-${key}.json`), 'utf8').then(JSON.parse, () => null),
+  async putSettings(key, data) {
+    await writeAtomic(join(cacheDir(), `settings-${key}.json`), JSON.stringify(data))
+  },
   probe: async () => true,
 }
 
