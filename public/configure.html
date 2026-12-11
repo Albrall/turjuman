@@ -99,6 +99,32 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   footer { color: var(--muted); font-size: 14px; padding: 4px 4px 0; }
   footer p { margin: 0 0 6px; }
+  /* ── the page as four tabs, each section folding away, and a save button that is always in reach ── */
+  .tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: 0 0 14px; padding: 8px 0;
+    background: linear-gradient(var(--bg) 70%, transparent); backdrop-filter: blur(6px); overflow-x: auto; }
+  .tabs a { flex: 1 1 auto; text-align: center; white-space: nowrap; padding: 9px 12px; border-radius: 11px;
+    border: 1px solid var(--line); background: var(--card); color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; }
+  .tabs a.on { color: #12101c; border-color: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .tabs a:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+  section { scroll-margin-top: 64px; }
+  section > h2 { cursor: pointer; user-select: none; }
+  section > h2::after { content: '▾'; margin-inline-start: auto; color: var(--muted); font-size: 14px; transition: transform .15s; }
+  section.closed > h2::after { transform: rotate(-90deg); }
+  section.closed > h2 { margin-bottom: 0; }
+  section.closed > :not(h2) { display: none !important; }
+  h2 .step { order: 0; }
+  .savebar { position: sticky; bottom: 0; z-index: 4; display: flex; gap: 10px; margin: 0 -4px; padding: 10px 4px;
+    background: linear-gradient(transparent, var(--bg) 40%); }
+  .savebar .primary { flex: 1; }
+  .savebar .state { align-self: center; color: var(--muted); font-size: 13.5px; }
+  .mode { display: flex; gap: 6px; align-items: center; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+  .mode button { min-height: 34px; padding: 0 12px; font-size: 13.5px; font-weight: 600; }
+  .mode button.on { border-color: var(--accent); background: #241d44; color: var(--text); }
+  .adv-only { display: revert; }
+  body.simple .adv-only { display: none !important; }
+  .fold { margin-top: 12px; }
+  .fold > summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-weight: 600; color: var(--text); }
+  .fold > summary small { font-weight: 400; }
   [hidden] { display: none !important; }
   @media (max-width: 600px) {
     main { padding: 20px 12px 44px; }
@@ -137,8 +163,15 @@
 
   <p class="notice" style="margin-top:16px">Stremio لا يسلّم الإضافات ملف الفيديو، فلا يمكن قراءة الترجمة المدمجة بداخله. البديل هنا هو الترجمة نفسها من OpenSubtitles، مطابقةً لملفك قدر الإمكان.</p>
 
+  <nav class="tabs" aria-label="أقسام الإعدادات">
+    <a href="#sec-model" data-tab="sec-model" class="on">١ المزوّد</a>
+    <a href="#sec-options" data-tab="sec-options">٢ الخيارات</a>
+    <a href="#sec-sources" data-tab="sec-sources">٣ المصادر</a>
+    <a href="#sec-install" data-tab="sec-install">٤ التثبيت</a>
+  </nav>
+
   <form id="form" method="post" action="/api/save">
-  <section>
+  <section id="sec-model">
     <h2><span class="step">1</span>مزوّد الذكاء الاصطناعي</h2>
     <div class="providers" role="radiogroup" aria-label="المزوّد">
       <label><input type="radio" name="provider" value="gemini" checked><b>Gemini</b><small>مجاني ضمن حدود Google</small></label>
@@ -202,6 +235,8 @@
     </div>
     <div class="free-panel" id="openai-free" hidden>
       <h3>🎁 الحصة المجانية اليومية من OpenAI (مشاركة البيانات)</h3>
+      <p class="best" style="margin-top:0"><b>⭐ المختار: <code>gpt-5.6-terra</code></b> — أحدث موديل خفيف، ≈١٥ ساعة فيديو يوميًا (Build) و≈٦٠ ساعة (Launch/Grow).</p>
+      <details class="fold"><summary>التفاصيل: كيف تُحسب الحصة، ومتى تختار غيره <small>جدول + أرقام</small></summary>
       <p>إذا فعّلت <b>«Share inputs and outputs with OpenAI»</b> في <a href="https://platform.openai.com/settings/organization/data-controls/sharing" target="_blank" rel="noopener">إعدادات مشاركة البيانات</a> وظهر لك عرض «You're eligible for free daily usage»، يعطيك OpenAI توكنز مجانية كل يوم على الموديلات أعلاه — بشرط أن يكون في حسابك رصيد موجب، وأن تكون المشاركة مفعّلة على المشروع الذي منه المفتاح.</p>
       <table>
         <tr><th>المجموعة</th><th>الحصة (Build بعد شراء $5)</th><th>الحصة (Launch / Grow)</th><th>فيديو تكفيه يوميًا*</th></tr>
@@ -209,16 +244,23 @@
         <tr><td>قوية: <code>gpt-5.4</code> / <code>gpt-5.5</code> / <code>gpt-6</code> / <code>gpt-4o</code>…</td><td>250K توكن</td><td>1M توكن</td><td><b>~ساعة ونصف</b> (~٤ حلقات)</td><td><b>~٦ ساعات</b> (~١٦ حلقة)</td></tr>
       </table>
       <p>القاعدة اللي تحسب بها وقتك: <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b>، أي ~<b>١٦٨ ألف توكن لكل ساعة</b>، أي ~<b>٦ ساعات لكل مليون توكن</b>. فحصة Build القوية (250 ألف) ≈ ساعة ونصف فيديو فقط؛ وحصة Launch/Grow الخفيفة (10 مليون) ≈ ٦٠ ساعة = موسم أنمي كامل (٢٤ حلقة × ٢٢ د) مرتين ونصف في يوم واحد.</p>
-      <div class="best"><b>⭐ الأفضل للترجمة: <code>gpt-5.6-terra</code></b> — أحدث موديل خفيف (جيل 5.6) وبنفس الحصة الكبيرة، فتجمع أفضل جودة عربية متاحة لك مع أطول وقت: <b>١٥ ساعة فيديو يوميًا</b> على Build و<b>٦٠ ساعة</b> على Launch/Grow. الترتيب العملي: <code>gpt-5.6-terra</code> أولًا (جودة)، ثم <code>gpt-5.4-mini</code> أو <code>gpt-5-mini</code> (أرخص وأسرع وأثبت مع JSON، مناسب للترجمة الكثيفة)، و<code>gpt-5.4-nano</code> للكمية القصوى فقط لأنه أضعف بالأسماء والتعابير. وإذا الجودة أهم من الكمية: <code>gpt-5.4</code> أو <code>gpt-5.6-sol</code>، بس بحصة أضيق (ساعة ونصف إلى ٦ ساعات).</div>
+      <p><b>الترتيب العملي:</b> <code>gpt-5.6-terra</code> أولًا (جودة)، ثم <code>gpt-5.4-mini</code> أو <code>gpt-5-mini</code> (أرخص وأسرع وأثبت مع JSON)، و<code>gpt-5.4-nano</code> للكمية القصوى فقط. وإذا الجودة أهم من الكمية: <code>gpt-5.4</code> أو <code>gpt-5.6-sol</code>، بحصة أضيق (ساعة ونصف إلى ٦ ساعات).</p>
       <p>* الفيديو يُقاس بالدقيقة لا بالحلقة، لأن الحلقة تتفاوت: أنمي 22 دقيقة، دراما 45، فيلم ~100. التقدير مبني على <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b> (دخل + خرج) بمعدل ~13 سطر ترجمة في الدقيقة، مع قراءة الأسماء وملاحظات المترجم مفعّلتين؛ الحلقة 22 دقيقة ≈ ٦١ ألف توكن، والفيلم 100 دقيقة ≈ ١٩٤ ألف. إعادة المحاولات وحوار أكثف يرفعان الرقم، وإطفاء «ملاحظات المترجم» يخفضه. رقمك الفعلي يظهر في <b>تقرير هذا الشهر</b> بالأسفل، ويُحسب بالدقائق أيضًا.</p>
       <p>⚠️ البيانات المشاركة قد تُستخدم لتحسين النماذج وتدريبها — لا تشارك بيانات حساسة. الطلب الذي يتجاوز حصة اليوم يُدفع كاملًا بسعر الموديل العادي، والحصة لا تشمل الموديلات المعدّلة (fine-tuned).</p>
+      </details>
     </div>
     <label class="check" style="margin-top:12px"><input type="checkbox" id="nokeep"><span>لا تحفظ المفتاح في هذا المتصفح<small>إعداداتك تُحفظ في هذا المتصفح لتجدها كما تركتها حين تعود. مع هذا الخيار يُحفظ كل شيء عدا مفتاح API: تكتبه من جديد حين تعود.</small></span></label>
     <p class="hint" style="margin:6px 0 0"><a href="#" id="forget">مسح كل المحفوظ في هذا المتصفح</a></p>
   </section>
 
-  <section>
+  <section id="sec-options">
     <h2><span class="step">2</span>الخيارات</h2>
+    <div class="mode" role="group" aria-label="مستوى الإعدادات">
+      <span>المستوى:</span>
+      <button type="button" id="mode-simple" class="on">مبسّط</button>
+      <button type="button" id="mode-full">متقدّم</button>
+      <small id="mode-hint">المبسّط يخفي الضبط الدقيق فقط — كل قيمه تبقى كما هي محفوظة.</small>
+    </div>
     <div class="field">
       <label for="src">لغة الترجمة الأصلية</label>
       <select id="src">
@@ -246,8 +288,8 @@
     <label class="check"><input type="checkbox" id="na"><span>لا تترجم إن وُجد عربي جاهز<small>إن وُجد ترجمة عربية من أي مصدر (أوبن سوبتايتلز، ساب دي إل، جيماكو)، تُعرض وحدها وتُكتفى بها. لا يُعرض خيار الترجمة الآلية.</small></span></label>
     <label class="check"><input type="checkbox" id="ca"><span>دع الذكاء يقارن بين الترجمات الجاهزة<small>إذا وُجد أكثر من ترجمة عربية جاهزة، يقرؤها الذكاء الاصطناعي ويختار أفضل واحدة ويعرضها أولًا. يصرف توكنز قليلة من مفتاحك لكل فيديو.</small></span></label>
 
-    <details>
-      <summary>إعدادات متقدمة</summary>
+    <details class="adv-only">
+      <summary>إعدادات متقدمة <small>الأسطر في الطلب، التوازي، الانتظار، مزوّد احتياطي</small></summary>
       <div class="grid">
         <div class="field"><label for="n">عدد الترجمات المعروضة</label><input id="n" type="number" min="1" max="3" value="2"></div>
         <div class="field"><label for="wait">أقصى انتظار للترجمة الكاملة قبل عرض جزء منها (ثوانٍ)</label><input id="wait" type="number" min="0" max="120" value="50"></div>
@@ -266,8 +308,8 @@
     </details>
   </section>
 
-  <section>
-    <h2>مصادر ترجمة إضافية (اختياري)</h2>
+  <section id="sec-sources">
+    <h2><span class="step">3</span>مصادر ترجمة إضافية <small style="font-weight:400;font-size:14px;color:var(--muted)">اختياري</small></h2>
     <p class="hint" style="margin:0 0 10px">إلى جانب المصدر الحالي (OpenSubtitles)، يقدر ترجمان يدوّر في <b>SubDL</b> (قاعدة ضخمة بما فيها الفانساب) و<b>Jimaku</b> (أفضل متخصص للترجمة اليابانية للأنمي). مفاتيح مجانية وتدخّلها أنت — بدونها تُتخطى هذي المصادر صامتًا ويظل كل شي يشتغل عادي. الروابط الفوقانية تمر داخل رابط الإضافة مثلك كل مفاتيحك.</p>
     <div class="grid">
       <div class="field"><label for="sd">مفتاح SubDL <small>(مجاني: <a href="https://subdl.com/account" target="_blank" rel="noopener">subdl.com/account</a>)</small></label><input id="sd" type="password" dir="ltr" autocomplete="off" placeholder="ألصق المفتاح هنا"></div>
@@ -281,8 +323,8 @@
 
   </form>
 
-  <section>
-    <h2><span class="step">3</span>جرّب ثم ثبّت</h2>
+  <section id="sec-install">
+    <h2><span class="step">4</span>جرّب ثم ثبّت</h2>
     <ul class="status" id="status" aria-live="polite" hidden></ul>
     <p class="hint" id="problem" role="status"></p>
     <div class="actions">
@@ -310,6 +352,12 @@
     </div>
   </section>
 
+  <!-- Outside the form, so it can stay at the bottom of the screen: form="form" submits the same form, with or without script -->
+  <div class="savebar">
+    <button type="submit" form="form" class="primary" id="save-bottom">💾 حفظ الإعدادات</button>
+    <span class="state" id="save-state"></span>
+  </div>
+
   <footer>
     <p>بلا حفظ: مفتاحك موجود داخل رابط الإضافة فقط، والخادم لا يكتبه في ملفاته ولا في سجلاته.</p>
     <p><b>مع الحفظ:</b> يُخزَّن نموذج إعداداتك (بما فيه المفتاح) في مخزن ترجمان نفسه (ملف على الخادم، أو KV على Cloudflare) ليعمل الرابط القصير. الرابط القصير هو مفتاح الوصول: من يملكه يقرأ الإعدادات ويترجم بمفتاحك. لا تشاركه، واستخدم «مسح المحفوظ» أو أعد الحفظ بمفتاح جديد عند الحاجة.</p>
@@ -319,6 +367,75 @@
 
 <script>
   const $ = id => document.getElementById(id)
+
+  // ── the page as two moving parts: tabs that scroll and mark where you are, and sections that fold ──
+  // Everything is on screen by default; folding is only a convenience, so nothing is hidden from a browser without
+  // script (the server's own form carries every field regardless).
+  const SECTIONS = ['sec-model', 'sec-options', 'sec-sources', 'sec-install']
+  let liveMode = 'simple'
+
+  const closeOthers = keep => {
+    for (const id of SECTIONS) {
+      const section = $(id)
+      if (!section) continue
+      section.classList.toggle('closed', id !== keep)
+    }
+  }
+
+  const paintTabs = () => {
+    // the section whose top is closest above the middle of the screen is the one the bar calls current
+    let current = SECTIONS[0]
+    for (const id of SECTIONS) {
+      const section = $(id)
+      if (section && !section.classList.contains('closed') && section.getBoundingClientRect().top <= innerHeight * 0.45) current = id
+    }
+    for (const link of document.querySelectorAll('.tabs a')) link.classList.toggle('on', link.dataset.tab === current)
+  }
+
+  for (const link of document.querySelectorAll('.tabs a')) {
+    link.addEventListener('click', event => {
+      const id = link.dataset.tab
+      const section = $(id)
+      if (!section) return
+      // an open section is left alone; tapping the tab of a closed one opens it and folds the rest
+      if (section.classList.contains('closed')) closeOthers(id)
+      event.preventDefault()
+      section.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      paintTabs()
+    })
+  }
+
+  for (const id of SECTIONS) {
+    const section = $(id)
+    const title = section?.querySelector('h2')
+    if (!section || !title) continue
+    const toggle = () => {
+      const opening = section.classList.contains('closed')
+      if (opening) closeOthers(id)
+      else section.classList.add('closed')
+      paintTabs()
+    }
+    title.addEventListener('click', toggle)
+    title.tabIndex = 0
+    title.setAttribute('role', 'button')
+    title.setAttribute('aria-expanded', 'true')
+    title.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } })
+  }
+  addEventListener('scroll', paintTabs, { passive: true })
+  addEventListener('resize', paintTabs, { passive: true })
+
+  // ── simple / advanced: the fine-tuning fields fold away, their values untouched ──
+  const MODE = 'tarjuman-mode'
+  const setMode = (mode, remember = true) => {
+    liveMode = mode === 'full' ? 'full' : 'simple'
+    document.body.classList.toggle('simple', liveMode === 'simple')
+    $('mode-simple').classList.toggle('on', liveMode === 'simple')
+    $('mode-full').classList.toggle('on', liveMode === 'full')
+    if (remember) { try { localStorage.setItem(MODE, liveMode) } catch {} }
+  }
+  $('mode-simple').addEventListener('click', () => setMode('simple'))
+  $('mode-full').addEventListener('click', () => setMode('full'))
+  try { if (localStorage.getItem(MODE) === 'full') setMode('full', false) } catch {}
 
   // b: address of the service · m: model · r: reasoning effort · bs: lines per request · cc: requests at once
   const PRESETS = {
@@ -586,10 +703,14 @@
   $('link').addEventListener('focus', () => $('link').select())
 
   // Saving: the server keeps this form and answers with the id of the short link. Saving again updates the same id.
-  $('save').addEventListener('click', async () => {
-    const button = $('save')
-    button.disabled = true
-    button.textContent = '… جارٍ الحفظ'
+  // Both save buttons (the one in the box and the one fixed at the bottom) go through here, and with no script the
+  // bottom one simply submits the form.
+  const save = async () => {
+    const buttons = ['save', 'save-bottom'].map($).filter(Boolean)
+    const labels = buttons.map(button => button.textContent)
+    for (const button of buttons) { button.disabled = true }
+    if ($('save-state')) $('save-state').textContent = '… جارٍ الحفظ'
+    $('save').textContent = '… جارٍ الحفظ'
     const payload = { ...settings(), ...(savedRt ? { rt: savedRt } : {}) }
     if (savedId) payload.sid = savedId
     let answer
@@ -598,8 +719,9 @@
     } catch {
       answer = { ok: false, error: 'تعذّر الاتصال بخادم الإضافة.' }
     }
-    button.textContent = '💾 حفظ الإعدادات ورابط قصير'
-    button.disabled = false
+    $('save').textContent = '💾 حفظ الإعدادات ورابط قصير'
+    for (const button of buttons) button.disabled = false
+    if ($('save-state')) $('save-state').textContent = ''
     if (answer.ok && answer.id) {
       savedId = answer.id
       savedHash = JSON.stringify(settings())
@@ -614,6 +736,11 @@
       fill(box, [`⚠️ ${answer.error || 'تعذّر الحفظ.'}`])
       setTimeout(() => { box.hidden = true }, 6000)
     }
+  }
+  $('save').addEventListener('click', save)
+  $('save-bottom').addEventListener('click', event => {
+    event.preventDefault()   // with script the save stays on this page and shows the link; without it, the form posts itself
+    save()
   })
 
   // Re-translating: keep the translation that is stored, and start a new one. The address carries a counter (rt), and
