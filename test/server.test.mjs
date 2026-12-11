@@ -116,11 +116,13 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.8.7' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.8.8' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
     const page = await (await get('/configure')).text()
+    assert.match(page, /gpt-5\.6-terra[^<]*⭐ موصى به/)
+    assert.match(page, /m: 'gpt-5\.6-terra'/)
     assert.ok(page.includes('<select id="model-select"'))
     assert.ok(page.includes('<input id="model" type="text"'))
     const options = [...page.matchAll(/<option value="([^"]+)">([^<]*)<\/option>/g)].map(match => match[1])
@@ -154,7 +156,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.8.7', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.8.8', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)

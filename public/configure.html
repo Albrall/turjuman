@@ -159,10 +159,10 @@
       <label for="model-select">النموذج — اختر من الحصة المجانية اليومية</label>
       <select id="model-select" dir="ltr">
         <optgroup label="⭐ خفيفة — الأفضل للترجمة (2.5M/يوم Build · 10M/يوم Launch/Grow)">
-          <option value="gpt-5.4-mini">gpt-5.4-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) ⭐ موصى به</option>
-          <option value="gpt-5-mini">gpt-5-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.6-terra">gpt-5.6-terra — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) ⭐ موصى به (الأحدث)</option>
           <option value="gpt-5.6-luna">gpt-5.6-luna — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
-          <option value="gpt-5.6-terra">gpt-5.6-terra — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
+          <option value="gpt-5.4-mini">gpt-5.4-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) — أرخص وأسرع، جيل أقدم</option>
+          <option value="gpt-5-mini">gpt-5-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
           <option value="gpt-4.1-mini">gpt-4.1-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
           <option value="gpt-4o-mini">gpt-4o-mini — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow)</option>
           <option value="gpt-5.4-nano">gpt-5.4-nano — 2.5M/يوم (Build) · 10M/يوم (Launch/Grow) — أسرع، أضعف بالتعابير</option>
@@ -201,7 +201,7 @@
         <tr><td>قوية: <code>gpt-5.4</code> / <code>gpt-5.5</code> / <code>gpt-6</code> / <code>gpt-4o</code>…</td><td>250K توكن</td><td>1M توكن</td><td><b>~ساعة ونصف</b> (~٤ حلقات)</td><td><b>~٦ ساعات</b> (~١٦ حلقة)</td></tr>
       </table>
       <p>القاعدة اللي تحسب بها وقتك: <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b>، أي ~<b>١٦٨ ألف توكن لكل ساعة</b>، أي ~<b>٦ ساعات لكل مليون توكن</b>. فحصة Build القوية (250 ألف) ≈ ساعة ونصف فيديو فقط؛ وحصة Launch/Grow الخفيفة (10 مليون) ≈ ٦٠ ساعة = موسم أنمي كامل (٢٤ حلقة × ٢٢ د) مرتين ونصف في يوم واحد.</p>
-      <div class="best"><b>⭐ الأفضل للترجمة: <code>gpt-5.4-mini</code></b> (أو <code>gpt-5-mini</code>). أفضل توازن بين جودة العربية والسرعة، وضمن المجموعة الخفيفة فتعطيك <b>عشر أضعاف الوقت</b> مقارنة بالموديلات القوية: ساعة ونصف تصير خمس عشرة ساعة على نفس الحساب. <code>gpt-5.4-nano</code> أسرع لكنه أضعف بالتعابير والأسماء — جرّبه فقط لو الكمية أهم من الجودة. وإذا الجودة أهم من الكمية: <code>gpt-5.4</code> أو <code>gpt-5.6-sol</code>، بس بالوقت القليل أعلاه.</div>
+      <div class="best"><b>⭐ الأفضل للترجمة: <code>gpt-5.6-terra</code></b> — أحدث موديل خفيف (جيل 5.6) وبنفس الحصة الكبيرة، فتجمع أفضل جودة عربية متاحة لك مع أطول وقت: <b>١٥ ساعة فيديو يوميًا</b> على Build و<b>٦٠ ساعة</b> على Launch/Grow. الترتيب العملي: <code>gpt-5.6-terra</code> أولًا (جودة)، ثم <code>gpt-5.4-mini</code> أو <code>gpt-5-mini</code> (أرخص وأسرع وأثبت مع JSON، مناسب للترجمة الكثيفة)، و<code>gpt-5.4-nano</code> للكمية القصوى فقط لأنه أضعف بالأسماء والتعابير. وإذا الجودة أهم من الكمية: <code>gpt-5.4</code> أو <code>gpt-5.6-sol</code>، بس بحصة أضيق (ساعة ونصف إلى ٦ ساعات).</div>
       <p>* الفيديو يُقاس بالدقيقة لا بالحلقة، لأن الحلقة تتفاوت: أنمي 22 دقيقة، دراما 45، فيلم ~100. التقدير مبني على <b>~٢٨٠٠ توكن لكل دقيقة فيديو</b> (دخل + خرج) بمعدل ~13 سطر ترجمة في الدقيقة، مع قراءة الأسماء وملاحظات المترجم مفعّلتين؛ الحلقة 22 دقيقة ≈ ٦١ ألف توكن، والفيلم 100 دقيقة ≈ ١٩٤ ألف. إعادة المحاولات وحوار أكثف يرفعان الرقم، وإطفاء «ملاحظات المترجم» يخفضه. رقمك الفعلي يظهر في <b>تقرير هذا الشهر</b> بالأسفل، ويُحسب بالدقائق أيضًا.</p>
       <p>⚠️ البيانات المشاركة قد تُستخدم لتحسين النماذج وتدريبها — لا تشارك بيانات حساسة. الطلب الذي يتجاوز حصة اليوم يُدفع كاملًا بسعر الموديل العادي، والحصة لا تشمل الموديلات المعدّلة (fine-tuned).</p>
     </div>
@@ -298,7 +298,7 @@
   const PRESETS = {
     gemini: { b: 'https://generativelanguage.googleapis.com/v1beta/openai', m: 'gemini-3.5-flash-lite', r: 'minimal', bs: 80, cc: 4, keys: 'https://aistudio.google.com/apikey', hint: 'gemini-3.5-flash-lite سريع ومجاني ضمن حدود Google.' },
     openrouter: { b: 'https://openrouter.ai/api/v1', m: 'google/gemini-3.5-flash-lite', r: '', bs: 80, cc: 4, keys: 'https://openrouter.ai/keys', hint: 'للتجربة المجانية: google/gemma-4-31b-it:free' },
-    openai: { b: 'https://api.openai.com/v1', m: 'gpt-5.4-mini', r: 'low', bs: 80, cc: 4, keys: 'https://platform.openai.com/api-keys', hint: 'اختر من القائمة المنسدلة أعلاه — الموديلات الخفيفة (mini/nano) ضمن حصة الـ2.5M/10M توكن يوميًا بمشاركة البيانات، وهي الأفضل للترجمة من حيث الكمية والجودة.' },
+    openai: { b: 'https://api.openai.com/v1', m: 'gpt-5.6-terra', r: 'low', bs: 80, cc: 4, keys: 'https://platform.openai.com/api-keys', hint: 'الافتراضي gpt-5.6-terra: أحدث موديل خفيف وضمن حصة الـ2.5M/10M توكن يوميًا بمشاركة البيانات — أفضل جودة عربية مع أطول وقت ترجمة. البديل الأرخص والأسرع: gpt-5.4-mini.' },
     custom: { b: '', m: '', r: '', bs: 80, cc: 2, keys: '', hint: 'أي خدمة تدعم ‎/chat/completions‎ بصيغة OpenAI.' },
   }
 
