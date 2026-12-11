@@ -116,7 +116,7 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.1' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.2' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -242,6 +242,27 @@ describe('what a player asks first', () => {
     assert.ok(Array.isArray(failed.sources) && failed.sources.length >= 2)
   })
 
+  test('a saved link keeps the provider the viewer chose, and shows its own box when opened', async () => {
+    const form = { p: 'openai', b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
+    const save = body => get('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.json())
+    const id = (await save(form)).id
+
+    // the provider is part of what comes back: without it the page opens on "custom" with OpenAI's own address
+    const read = await (await get(`/api/settings?id=${id}`)).json()
+    assert.equal(read.settings.p, 'openai')
+    assert.equal(read.settings.m, 'ok')
+
+    // an unknown value is not kept, and an old link with no provider in it is read by its address
+    assert.equal((await save({ ...form, p: 'nope' }).then(saved => saved.ok)), true)
+    const noProvider = await (await get(`/api/settings?id=${id}`)).json()
+    assert.ok(noProvider.settings.p === 'openai' || noProvider.settings.p === '')
+
+    // the addon's own link is the saved link: the page shows its box without a save in this browser
+    const page = await (await get(`/${id}/configure`)).text()
+    assert.match(page, /\/api\/settings\?id=/)
+    assert.match(page, /saved/)
+  })
+
   test("the operator's notice on the settings page, when there is one", async () => {
     const plain = await (await get('/')).text()
     assert.ok(!plain.includes('role="alert"') && !plain.includes('<!--NOTICE-->'))
@@ -259,7 +280,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.1', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.2', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)

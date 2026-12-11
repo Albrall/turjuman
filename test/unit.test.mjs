@@ -183,8 +183,11 @@ describe('settings', () => {
   const base = { b: 'https://api.example.com/v1/', k: ' key ', m: ' model-x ' }
 
   test('round trip through the address, with defaults filled in', () => {
-    assert.deepEqual(decodeConfig(encodeConfig(base)), { b: 'https://api.example.com/v1', k: 'key', m: 'model-x', r: '', src: 'eng', any: true, warm: true, pn: true, sdh: true, nm: true, cf: true, gd: true, pk: true, nt: true, na: false, ca: false, ex: '', fb: '', fk: '', fm: '', sd: '', jm: '', n: 2, wait: 50, bs: 80, cc: 4 })
+    assert.deepEqual(decodeConfig(encodeConfig(base)), { p: '', b: 'https://api.example.com/v1', k: 'key', m: 'model-x', r: '', src: 'eng', any: true, warm: true, pn: true, sdh: true, nm: true, cf: true, gd: true, pk: true, nt: true, na: false, ca: false, ex: '', fb: '', fk: '', fm: '', sd: '', jm: '', n: 2, wait: 50, bs: 80, cc: 4 })
     assert.equal(normalize({ ...base, nt: 0 }).nt, false)
+    // the chosen provider is kept so the page comes back on it; anything else is dropped
+    assert.equal(normalize({ ...base, p: 'openai' }).p, 'openai')
+    assert.equal(normalize({ ...base, p: 'nonsense' }).p, '')
     // the backup provider: empty by default, refused politely when malformed, kept trimmed otherwise
     assert.equal(normalize({ ...base, fb: 'https://openrouter.ai/api/v1/', fk: ' k2 ', fm: ' m2 ' }).fb, 'https://openrouter.ai/api/v1')
     assert.throws(() => normalize({ ...base, fb: 'not a url' }), ConfigError)
