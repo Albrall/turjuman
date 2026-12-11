@@ -143,7 +143,35 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.10.0' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.10.1' })
+  })
+
+  test('the settings page is organised: four tabs, folding sections, and a save that is always in reach', async () => {
+    const page = await (await get('/configure')).text()
+    // the four tabs and the four sections they point at
+    for (const id of ['sec-model', 'sec-options', 'sec-sources', 'sec-install']) {
+      assert.ok(page.includes(`id="${id}"`), `the section ${id} is there`)
+      assert.ok(page.includes(`data-tab="${id}"`), `the tab for ${id} is there`)
+    }
+    // the save button that stays at the bottom is outside the form, and tied to it by the form attribute:
+    // with script it saves by itself, and without script the browser submits the same form
+    assert.match(page, /<button type="submit" form="form"[^>]*id="save-bottom"/)
+    const form = page.slice(page.indexOf('<form id="form"'), page.indexOf('</form>'))
+    assert.ok(!form.includes('save-bottom'), 'the fixed save button is outside the form, not a second submit inside it')
+    // every field is still inside the form: the no-script submit sends all of them
+    for (const id of ['key', 'model', 'sd', 'jm', 'ss', 'wy', 'ex', 'bs', 'cc', 'n', 'wait']) {
+      assert.ok(new RegExp(`id="${id}"`).test(form), `the field ${id} is inside the form`)
+    }
+  })
+
+  test('the long free-quota explanation is folded, with the recommendation left in sight', async () => {
+    const page = await (await get('/configure')).text()
+    // the chosen model and its hours stay visible without opening anything
+    assert.match(page, /المختار: <code>gpt-5\.6-terra<\/code>/)
+    // and the long part is inside a <details> that has to be opened
+    const folded = page.slice(page.indexOf('<details class="fold">'), page.indexOf('</details>', page.indexOf('<details class="fold">')))
+    assert.ok(folded.includes('كيف تُحسب الحصة'), 'the explanation is inside the folded block')
+    assert.ok(folded.includes('<table>'), 'the table is folded away')
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -328,7 +356,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.10.0', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.10.1', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)
