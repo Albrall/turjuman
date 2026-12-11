@@ -116,7 +116,7 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.0' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.9.1' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -213,6 +213,35 @@ describe('what a player asks first', () => {
     assert.match(player.address, new RegExp(`^${base}/${id}$`))
   })
 
+  test('the try-it button also tests the subtitle sources: their keys and their addresses', async () => {
+    const post = async body => (await get('/api/test', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json()
+    const base = { b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
+
+    // every source configured and working: the main one, SubDL's key, Jimaku's key, and the popcorn address
+    const good = await post({ ...base, sd: 'sd-key', jm: 'jm-key', ex: subdl.url })
+    assert.equal(good.ok, true)
+    const bySource = Object.fromEntries(good.sources.map(entry => [entry.source, entry]))
+    // "ok" = it answered with subtitles, "empty" = it answered with none: both mean the key and the address are fine
+    const works = status => status === 'ok' || status === 'empty'
+    assert.ok(works(bySource.source.status), 'the main source answers')
+    assert.ok(works(bySource.subdl.status), 'SubDL takes the key')
+    assert.ok(works(bySource.jimaku.status), 'Jimaku takes the key')
+    assert.equal(bySource.subdl.count, 2, 'SubDL answered with the two rows the stand-in serves')
+    assert.ok(bySource.popcorn, 'the popcorn address is tried even without a key')
+
+    // a refused key is named as such, not as "something went wrong"
+    const bad = await post({ ...base, sd: 'wrong-key', jm: 'nope' })
+    const wrong = Object.fromEntries(bad.sources.map(entry => [entry.source, entry]))
+    assert.equal(wrong.subdl.status, 'bad-key')
+    assert.match(wrong.subdl.error, /401/)
+    assert.equal(wrong.jimaku.status, 'bad-key')
+
+    // the model failing still reports the sources: the two questions are separate
+    const failed = await post({ ...base, m: 'bad-key', sd: 'sd-key' })
+    assert.equal(failed.ok, false)
+    assert.ok(Array.isArray(failed.sources) && failed.sources.length >= 2)
+  })
+
   test("the operator's notice on the settings page, when there is one", async () => {
     const plain = await (await get('/')).text()
     assert.ok(!plain.includes('role="alert"') && !plain.includes('<!--NOTICE-->'))
@@ -230,7 +259,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.0', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.9.1', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)
