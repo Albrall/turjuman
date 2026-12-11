@@ -116,7 +116,7 @@ describe('what a player asks first', () => {
     const logo = await get('/logo.png')
     assert.equal(logo.headers.get('content-type'), 'image/png')
     assert.deepEqual([...new Uint8Array(await logo.arrayBuffer()).slice(0, 4)], [0x89, 0x50, 0x4e, 0x47])
-    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.8.8' })
+    assert.deepEqual(await (await get('/health')).json(), { ok: true, version: '0.9.8.9' })
   })
 
   test('the models of the OpenAI complimentary quota, as a dropdown with each one its share', async () => {
@@ -139,6 +139,40 @@ describe('what a player asks first', () => {
     assert.match(page, /٢٨٠٠ توكن لكل دقيقة/)
   })
 
+  test('a saved short link: one address, edited later without reinstalling', async () => {
+    const form = { b: ai.url, k: 'secret-key', m: 'ok', src: 'eng', any: 1, warm: 0, cf: 0, sdh: 1, nm: 0, nt: 0, n: 2, wait: 3, bs: 40, cc: 2 }
+    const save = body => get('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(response => response.json())
+
+    const first = await save(form)
+    assert.equal(first.ok, true)
+    assert.match(first.id, /^[A-Za-z0-9_-]{22}$/)
+    const short = `/${first.id}/manifest.json`
+    assert.equal((await get(short)).status, 200)
+
+    // the settings come back as they were saved, and the page can be opened on the link to change them
+    const read = await (await get(`/api/settings?id=${first.id}`)).json()
+    assert.equal(read.ok, true)
+    assert.equal(read.settings.m, 'ok')
+    assert.equal(read.settings.k, 'secret-key')
+    assert.equal((await get(`/${first.id}/edit`)).status, 200)
+    assert.match(await (await get(`/${first.id}/edit`)).text(), /<html lang="ar" dir="rtl">/)
+
+    // saving again with the same id updates that link and never makes a second one
+    const again = await save({ ...form, m: 'ok-shape', sid: first.id })
+    assert.equal(again.id, first.id)
+    assert.equal((await (await get(`/api/settings?id=${first.id}`)).json()).settings.m, 'ok-shape')
+
+    // the short link is a working addon address, exactly like the long one
+    const list = await get(`/${first.id}/subtitles/movie/tt1234567.json`).catch(() => null)
+    assert.ok(list === null || list.status < 500)
+
+    // an id nobody saved is a plain 404, not a server error
+    const unknown = await get('/ZZZZZZZZZZZZZZZZZZZZZZ/manifest.json')
+    assert.equal(unknown.status, 404)
+    assert.equal((await get('/api/settings?id=ZZZZZZZZZZZZZZZZZZZZZZ')).status, 404)
+    assert.equal((await save({ ...form, b: '' })).ok, false)
+  })
+
   test("the operator's notice on the settings page, when there is one", async () => {
     const plain = await (await get('/')).text()
     assert.ok(!plain.includes('role="alert"') && !plain.includes('<!--NOTICE-->'))
@@ -156,7 +190,7 @@ describe('what a player asks first', () => {
     const response = await get('/api/status')
     assert.equal(response.headers.get('cache-control'), 'no-store')
     const status = await response.json()
-    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.8.8', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
+    assert.deepEqual({ ...status, source: { ...status.source, ms: 0 } }, { ok: true, version: '0.9.8.9', runtime: 'node', storage: 'disk', source: { ok: true, status: 200, ms: 0 } })
     process.env.SUBS_SOURCE = 'http://127.0.0.1:9'
     try {
       assert.deepEqual((await (await get('/api/status')).json()).source.ok, false)

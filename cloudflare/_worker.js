@@ -2720,7 +2720,7 @@ var packNotice = (result) => {
 };
 
 // lib/app.mjs
-var VERSION = "0.9.8.8";
+var VERSION = "0.9.8.9";
 var CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "GET, HEAD, POST, OPTIONS" };
 var VTT = "text/vtt; charset=utf-8";
 var HEADER = "WEBVTT\n\n";
@@ -2818,6 +2818,50 @@ var createApp = (platform) => {
   const allowLocal = () => env("ALLOW_LOCAL_AI") === "1";
   const fast = () => env("FAST_RETRIES") === "1";
   const llmOf = (cfg) => ({ baseUrl: cfg.b, apiKey: cfg.k, model: cfg.m, effort: cfg.r, concurrency: Math.min(cfg.cc, limits.maxConcurrency) });
+  const SAVED = /^[A-Za-z0-9_-]{22}$/;
+  const b64url = (bytes) => {
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+  const settingsReady = () => Boolean(store.getSettings && store.putSettings);
+  const settingsId = async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const id = b64url(crypto.getRandomValues(new Uint8Array(16))).slice(0, 22);
+      if (!await store.getSettings(await settingsKey(id))) return id;
+    }
+    throw new Error("could not find a free link");
+  };
+  const settingsKey = async (id) => b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(id)))).slice(0, 22);
+  const loadSettings = async (id) => {
+    if (!settingsReady() || !SAVED.test(id)) return json(404, { ok: false, error: "هذا الرابط غير معروف على هذا الخادم" }, { "cache-control": "no-store" });
+    const saved = await store.getSettings(await settingsKey(id)).catch(() => null);
+    if (!saved) return json(404, { ok: false, error: "هذا الرابط غير معروف على هذا الخادم" }, { "cache-control": "no-store" });
+    return json(200, { ok: true, settings: normalize(saved) }, { "cache-control": "no-store" });
+  };
+  const saveSettings = async (request) => {
+    if (!settingsReady()) return json(200, { ok: false, error: "هذا الخادم لا يحفظ روابط: استخدم الرابط الطويل." });
+    let cfg;
+    let wanted = "";
+    try {
+      const body = await request.text();
+      if (body.length > 8e3) throw new ConfigError("الإعدادات أكبر من المتوقع");
+      const raw = JSON.parse(body);
+      wanted = String(raw?.sid || "");
+      cfg = normalize(raw);
+      await assertProviderAllowed(cfg.b, { allowLocal: allowLocal(), lookup: platform.lookup });
+      if (cfg.fb) await assertProviderAllowed(cfg.fb, { allowLocal: allowLocal(), lookup: platform.lookup });
+    } catch (error) {
+      return json(200, { ok: false, error: error instanceof ConfigError ? error.message : "الإعدادات غير مقروءة" });
+    }
+    try {
+      const id = SAVED.test(wanted) ? wanted : await settingsId();
+      await store.putSettings(await settingsKey(id), cfg);
+      return json(200, { ok: true, id });
+    } catch {
+      return json(200, { ok: false, error: "تعذّر حفظ الإعدادات على هذا الخادم. جرّب مرة ثانية أو استخدم الرابط الطويل." });
+    }
+  };
   const backupFor = (cfg) => cfg.fb && cfg.fk && cfg.fm ? { baseUrl: cfg.fb, apiKey: cfg.fk, model: cfg.fm, effort: cfg.r, concurrency: 1 } : null;
   let reportQueue = Promise.resolve();
   const reportAdd = (delta) => {
@@ -3377,6 +3421,8 @@ ${lines.join("\n").slice(0, 6e3)}
     const { method } = request;
     if (method === "OPTIONS") return respond(204, {});
     if (pathname === "/api/test" && method === "POST") return handleTest(request);
+    if (pathname === "/api/save" && method === "POST") return saveSettings(request);
+    if (pathname === "/api/settings" && method === "GET") return loadSettings(new URL(request.url).searchParams.get("id") || "");
     if (method !== "GET" && method !== "HEAD") return text(405, "method not allowed");
     if (pathname === "/" || pathname === "/configure") return html();
     if (pathname === "/manifest.json") return json(200, manifest(originOf(request, env), false, platform.hasLogo));
@@ -3392,15 +3438,30 @@ ${lines.join("\n").slice(0, 6e3)}
     const isTrack = rest[0] === "t" && rest.length === 2 && rest[1].endsWith(".vtt");
     const isReady = rest[0] === "r" && rest.length === 2 && rest[1].endsWith(".vtt");
     const isReport = rest.length === 1 && rest[0] === "report";
-    if (!isManifest && !isList && !isTrack && !isReady && !isReport) return text(404, "not found");
+    const isEdit = rest.length === 1 && rest[0] === "edit";
+    if (!isManifest && !isList && !isTrack && !isReady && !isReport && !isEdit) return text(404, "not found");
+    if (isEdit && SAVED.test(segment) && settingsReady()) {
+      const saved = await store.getSettings(await settingsKey(segment)).catch(() => null);
+      if (saved) return html();
+    }
     let cfg;
     try {
       cfg = decodeConfig(segment);
     } catch (error) {
-      const message = error instanceof ConfigError ? error.message : "الإعدادات غير مقروءة";
-      if (isTrack) return vtt(messageTrack(`⚠️ ${message}. افتح صفحة إعدادات الإضافة وثبّتها من جديد`), false);
-      return isList ? noticeList(originOf(request, env), "link") : json(400, { error: message });
+      if (SAVED.test(segment) && error instanceof ConfigError && settingsReady()) {
+        const saved = await store.getSettings(await settingsKey(segment)).catch(() => null);
+        if (!saved) {
+          if (isEdit) return text(404, "هذا الرابط غير معروف على هذا الخادم — احفظ إعداداتك من جديد");
+          return isList ? noticeList(originOf(request, env), "link") : json(404, { error: "هذا الرابط غير معروف على هذا الخادم" });
+        }
+        cfg = normalize(saved);
+      } else {
+        const message = error instanceof ConfigError ? error.message : "الإعدادات غير مقروءة";
+        if (isTrack) return vtt(messageTrack(`⚠️ ${message}. افتح صفحة إعدادات الإضافة وثبّتها من جديد`), false);
+        return isList ? noticeList(originOf(request, env), "link") : json(400, { error: message });
+      }
     }
+    if (isEdit) return text(404, "not found");
     if (isManifest) return json(200, manifest(originOf(request, env), true, platform.hasLogo));
     if (isReport) return handleReport();
     if (isReady) return handleReady(request, ctx, cfg, rest[1].slice(0, -4));
@@ -3498,6 +3559,9 @@ var configure_default = `<!doctype html>
   .free-panel th, .free-panel td { border: 1px solid #2f6f58; padding: 6px 8px; text-align: right; }
   .free-panel th { background: #1a352b; }
   .free-panel .best { border-inline-start: 3px solid var(--good); background: #16263a; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .saved { margin-top: 14px; border: 1px solid #3a6ea5; border-radius: 12px; padding: 12px 14px; background: #101d2b; font-size: 14.5px; }
+  .saved[hidden] { display: none; }
+  .saved .actions { margin-top: 10px; }
   .free-panel code { direction: ltr; unicode-bidi: embed; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
   .link { margin-top: 12px; }
   .link input { font-size: 12.5px; color: var(--muted); }
@@ -3680,7 +3744,9 @@ var configure_default = `<!doctype html>
     <p class="hint" id="problem" role="status"></p>
     <div class="actions">
       <button type="button" id="test">جرّب الإعدادات</button>
+      <button type="button" class="primary" id="save">💾 حفظ الإعدادات ورابط قصير</button>
     </div>
+    <div class="saved" id="saved" role="status" aria-live="polite" hidden></div>
     <div class="result" id="result" aria-live="polite" hidden></div>
     <div class="link">
       <div class="field" style="margin-bottom:8px">
@@ -3694,12 +3760,13 @@ var configure_default = `<!doctype html>
         <a class="button" id="report" target="_blank" rel="noopener">تقرير هذا الشهر</a>
       </div>
       <p class="hint" style="margin:12px 0 0"><b>في Nuvio:</b> انسخ الرابط، ثم في صفحة الإضافات (Addons) ألصقه في خانة Addon URL واضغط Install Addon للتثبيت. الصق الرابط الطويل الذي ينسخه الزر، لا عنوان هذه الصفحة.</p>
-      <p class="hint" style="margin:8px 0 0"><b>لتعديل إعداد لاحقًا:</b> في صفحة الإضافات اضغط زر الإعداد ⚙ بجانب ترجمان، فتفتح هذه الصفحة وإعداداتك فيها. عدّل، انسخ الرابط، ثبّته، ثم احذف النسخة القديمة.</p>
+      <p class="hint" style="margin:8px 0 0"><b>لتعديل إعداد لاحقًا:</b> اضغط <b>«حفظ الإعدادات ورابط قصير»</b> فوق، فيعطيك رابطًا قصيرًا مثل <code dir="ltr">…/AbCdEfGhJkLmNoPqRsTuVw/manifest.json</code>. ثبّته مرة واحدة، وبعدها افتح <b>«تعديل»</b> من هذا الصندوق، عدّل ما تريد، واحفظ — <b>نفس الرابط يبقى شغّالًا</b> ولا تحتاج تعيد التثبيت. (بدون الحفظ يبقى الرابط الطويل يعمل، لكن كل تعديل يولّد رابطًا جديدًا.)</p>
     </div>
   </section>
 
   <footer>
-    <p>مفتاحك موجود داخل رابط الإضافة فقط؛ الخادم لا يكتبه في ملفاته ولا في سجلاته. لا تشارك الرابط مع أحد.</p>
+    <p>بلا حفظ: مفتاحك موجود داخل رابط الإضافة فقط، والخادم لا يكتبه في ملفاته ولا في سجلاته.</p>
+    <p><b>مع الحفظ:</b> يُخزَّن نموذج إعداداتك (بما فيه المفتاح) في مخزن ترجمان نفسه (ملف على الخادم، أو KV على Cloudflare) ليعمل الرابط القصير. الرابط القصير هو مفتاح الوصول: من يملكه يقرأ الإعدادات ويترجم بمفتاحك. لا تشاركه، واستخدم «مسح المحفوظ» أو أعد الحفظ بمفتاح جديد عند الحاجة.</p>
     <p>أول مرة لكل فيديو تأخذ الترجمة وقتًا. إن ظهر جزء منها فقط، أوقف الترجمة ثم أعد اختيار «العربية» من القائمة بعد قليل.</p>
   </footer>
 </main>
@@ -3768,16 +3835,28 @@ var configure_default = `<!doctype html>
   const keep = current => { try { localStorage.setItem(KEPT, JSON.stringify(current)) } catch {} }
   const kept = () => { try { return JSON.parse(localStorage.getItem(KEPT) || 'null') } catch { return null } }
 
+  // ── the short link: saved on the server, editable later without reinstalling ──
+  // An id is the whole secret (the addon address carries it, as it already carries the key), so it is kept in this
+  // browser too: coming back to this page offers the same link instead of a new one.
+  let savedId = null        // the id of the saved link this browser is using, if any
+  let savedHash = ''        // the form as it was when that link was saved or loaded: a difference means unsaved changes
+  const SHORT_ID = /^[A-Za-z0-9_-]{22}$/
+  const SAVED_PATH = id => SHORT_ID.test(String(id || ''))
+  const shortAddress = id => \`\${location.protocol}//\${location.host}/\${id}/manifest.json\`
+  const isClean = () => Boolean(savedId) && JSON.stringify(settings()) === savedHash
+
   const update = () => {
     const current = settings()
-    keep(current)
+    keep(savedId ? { ...current, sid: savedId } : current)
     const missing = problem(current)
-    const path = \`\${location.host}/\${encode(current)}/manifest.json\`
+    // While the form still equals what was saved, the addon's address is the short one; a change makes it the long one
+    const clean = isClean() && !missing
+    const path = clean ? \`\${location.host}/\${savedId}/manifest.json\` : \`\${location.host}/\${encode(current)}/manifest.json\`
     const address = \`\${location.protocol}//\${path}\`
     $('problem').textContent = missing
     $('problem').hidden = !missing
     $('link').value = missing ? '' : address
-    $('report').href = missing ? '#' : \`\${location.protocol}//\${location.host}/\${encode(current)}/report\`
+    $('report').href = missing ? '#' : \`\${location.protocol}//\${location.host}/\${clean ? \`\${savedId}/report\` : \`\${encode(current)}/report\`}\`
     for (const [id, href] of [['install', \`stremio://\${path}\`], ['web', \`https://web.stremio.com/#/addons?addon=\${encodeURIComponent(address)}\`]]) {
       $(id).setAttribute('aria-disabled', String(Boolean(missing)))
       if (missing) $(id).removeAttribute('href')
@@ -3785,6 +3864,30 @@ var configure_default = `<!doctype html>
     }
     $('test').disabled = Boolean(missing)
     $('copy').disabled = Boolean(missing)
+    $('save').disabled = Boolean(missing)
+    paintSaved()
+  }
+
+  // The box under the buttons: the short link, a copy button, and a way back to this page later
+  const paintSaved = message => {
+    const box = $('saved')
+    if (!savedId) { box.hidden = true; box.replaceChildren(); return }
+    const clean = isClean()
+    const note = Object.assign(document.createElement('p'), { className: 'hint', style: 'margin:0 0 8px' })
+    note.textContent = message
+      || (clean ? '✅ هذا رابطك القصير وهو محفوظ على الخادم. نفس الرابط يتحدّث عند كل حفظ، فلا تعيد التثبيت.' : '⚠️ في تغييرات غير محفوظة — اضغط «حفظ الإعدادات» لتحديث نفس الرابط القصير.')
+    const row = Object.assign(document.createElement('div'), { className: 'actions', style: 'margin-top:0' })
+    const copy = Object.assign(document.createElement('button'), { type: 'button', className: 'primary', textContent: 'نسخ الرابط القصير' })
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(shortAddress(savedId)) } catch {}
+      copy.textContent = 'تم النسخ ✓'
+      setTimeout(() => { copy.textContent = 'نسخ الرابط القصير' }, 1800)
+    })
+    const edit = Object.assign(document.createElement('a'), { className: 'button', target: '_blank', rel: 'noopener', textContent: 'تعديل الرابط لاحقًا', href: \`\${location.protocol}//\${location.host}/\${savedId}/edit\` })
+    const install = Object.assign(document.createElement('a'), { className: 'button', textContent: 'تثبيت الرابط القصير', href: \`stremio://\${location.host}/\${savedId}/manifest.json\` })
+    row.append(copy, install, edit)
+    box.replaceChildren(note, row)
+    box.hidden = false
   }
 
   const usePreset = name => {
@@ -3836,6 +3939,36 @@ var configure_default = `<!doctype html>
   })
   $('link').addEventListener('focus', () => $('link').select())
 
+  // Saving: the server keeps this form and answers with the id of the short link. Saving again updates the same id.
+  $('save').addEventListener('click', async () => {
+    const button = $('save')
+    button.disabled = true
+    button.textContent = '… جارٍ الحفظ'
+    const payload = { ...settings() }
+    if (savedId) payload.sid = savedId
+    let answer
+    try {
+      answer = await (await fetch('/api/save', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })).json()
+    } catch {
+      answer = { ok: false, error: 'تعذّر الاتصال بخادم الإضافة.' }
+    }
+    button.textContent = '💾 حفظ الإعدادات ورابط قصير'
+    button.disabled = false
+    if (answer.ok && answer.id) {
+      savedId = answer.id
+      savedHash = JSON.stringify(settings())
+      paintSaved('✅ حُفظت الإعدادات. هذا رابطك القصير — ثبّته مرة واحدة، وبعدها كل حفظ يحدّث نفس الرابط.')
+      update()
+      $('link').select()
+    } else {
+      const box = $('saved')
+      box.hidden = false
+      box.className = 'saved'
+      box.replaceChildren(\`⚠️ \${answer.error || 'تعذّر الحفظ.'}\`)
+      setTimeout(() => { box.hidden = true }, 6000)
+    }
+  })
+
   const line = (className, content) => Object.assign(document.createElement('span'), { className, textContent: content })
 
   $('test').addEventListener('click', async () => {
@@ -3881,13 +4014,33 @@ var configure_default = `<!doctype html>
     $('status').hidden = false
   }).catch(() => {})
 
-  const [, segment, last] = location.pathname.split('/')
-  // Opened from the player's settings button as /<settings>/configure: the page starts from those settings.
-  // Otherwise from what this browser kept the last time.
-  let saved = null
-  if (last === 'configure') try { saved = decode(segment) } catch {}
-  saved ??= kept()
-  if (saved && typeof saved === 'object') {
+  // Where the form starts: a saved short link asks the server, the player's own link is decoded here, and otherwise
+  // this browser's last form is used. (A plain <script> has no top-level await, so this is a function that runs at the end.)
+  const boot = async () => {
+    const [, segment, last] = location.pathname.split('/')
+    const queryId = new URLSearchParams(location.search).get('s')
+    let saved = null
+    let fromServer = false
+    if (SAVED_PATH(queryId)) savedId = queryId
+    if (last === 'edit' && SAVED_PATH(segment)) savedId = segment
+    if (savedId) {
+      try {
+        const answer = await (await fetch(\`/api/settings?id=\${encodeURIComponent(savedId)}\`)).json()
+        if (answer.ok) { saved = answer.settings; fromServer = true }
+        else savedId = null
+      } catch { savedId = null }
+    }
+    // Opened from the player's settings button as /<settings>/configure: the page starts from those settings
+    if (!saved && last === 'configure') try { saved = decode(segment) } catch {}
+    if (!saved) {
+      const remembered = kept()
+      if (remembered && typeof remembered === 'object') {
+        saved = remembered
+        // the link this browser saved last: the address bar has nothing better to offer
+        if (!savedId && !last && SHORT_ID.test(String(remembered.sid || ''))) savedId = remembered.sid
+      }
+    }
+    if (!saved || typeof saved !== 'object') return usePreset('gemini')
     const name = PRESETS[saved.p] ? saved.p : 'custom'
     document.querySelector(\`input[name=provider][value=\${name}]\`).checked = true
     for (const [id, key] of [['base', 'b'], ['key', 'k'], ['model', 'm'], ['effort', 'r'], ['src', 'src'], ['n', 'n'], ['wait', 'wait'], ['bs', 'bs'], ['cc', 'cc'], ['fb', 'fb'], ['fk', 'fk'], ['fm', 'fm'], ['sd', 'sd'], ['jm', 'jm'], ['ex', 'ex']]) {
@@ -3895,13 +4048,15 @@ var configure_default = `<!doctype html>
     }
     for (const id of ['any', 'warm', 'pn', 'cf', 'sdh', 'nm', 'gd', 'pk', 'nt', 'na', 'ca']) if (saved[id] !== undefined) $(id).checked = Boolean(saved[id])
     showPreset(name)
-  } else {
-    usePreset('gemini')
+    // The form as the saved link has it: from now on any difference is an unsaved change
+    if (fromServer) savedHash = JSON.stringify(settings())
   }
+  boot()
 
   $('forget').addEventListener('click', event => {
     event.preventDefault()
     try { localStorage.removeItem(KEPT) } catch {}
+    savedId = null
     location.reload()
   })
 </script>
@@ -3938,6 +4093,9 @@ var kvStore = (kv) => ({
   // The monthly ledger (idea 38): one small JSON per month, kept indefinitely
   getReport: (key) => kv.get(`r:${key}`, { type: "json", cacheTtl: 30 }),
   putReport: (key, data) => kv.put(`r:${key}`, JSON.stringify(data)),
+  // A viewer's own settings behind a short link (no cacheTtl: a save must be readable at once, and the value is small)
+  getSettings: (key) => kv.get(`s:${key}`, { type: "json" }),
+  putSettings: (key, data) => kv.put(`s:${key}`, JSON.stringify(data)),
   probe: async () => {
     await kv.get("probe");
     return true;
@@ -3956,6 +4114,9 @@ var noStore = {
   },
   getReport: async () => null,
   putReport: async () => {
+  },
+  getSettings: async () => null,
+  putSettings: async () => {
   },
   probe: async () => false
 };
