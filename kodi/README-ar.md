@@ -43,4 +43,4 @@ python3 -m unittest discover -s kodi/tests -v
 python3 kodi/build.py
 ```
 
-الأمر الثاني ينشئ `kodi/dist/service.subtitles.tarjuman-0.1.0.zip` ليثبّت في Kodi. لا يحتوي ملف ZIP أي مفاتيح أو إعدادات للمستخدم.
+الأمر الثاني ينشئ `kodi/dist/service.subtitles.tarjuman-0.1.1.zip` ليثبّت في Kodi. لا يحتوي ملف ZIP أي مفاتيح أو إعدادات للمستخدم.

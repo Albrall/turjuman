@@ -14,6 +14,7 @@ class KodiServiceFlowTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.items = []
+        self.directories = []
         self.notifications = []
         self.calls = []
         self.current = {
@@ -44,7 +45,7 @@ class KodiServiceFlowTests(unittest.TestCase):
         xbmcgui.Dialog = lambda: _Dialog(self.notifications)
         xbmcplugin = types.ModuleType("xbmcplugin")
         xbmcplugin.addDirectoryItem = lambda **kwargs: self.items.append(kwargs)
-        xbmcplugin.endOfDirectory = lambda *args, **kwargs: None
+        xbmcplugin.endOfDirectory = lambda *args, **kwargs: self.directories.append((args, kwargs))
         xbmcvfs = types.ModuleType("xbmcvfs")
         xbmcvfs.translatePath = lambda path: path
         xbmcvfs.mkdirs = lambda path: os.makedirs(path, exist_ok=True) is None
@@ -85,10 +86,20 @@ class KodiServiceFlowTests(unittest.TestCase):
         token = query["token"][0]
         self.assertTrue(os.path.isfile(os.path.join(self.temp.name, "pending", token + ".json")))
 
-        paths = self.service._download(token)
-        self.assertEqual(len(paths), 1)
-        with open(paths[0], "r", encoding="utf-8") as subtitle:
+        result = self.service._download(token)
+        self.assertEqual(result, [], "Kodi reads the added directory item, not the Python return value")
+        self.assertEqual(len(self.items), 2)
+        downloaded = self.items[1]
+        output = downloaded["url"]
+        self.assertEqual(downloaded["handle"], 1)
+        self.assertFalse(downloaded["isFolder"])
+        self.assertEqual(downloaded["listitem"].values["label"], output)
+        self.assertTrue(output.endswith(".srt"))
+        with open(output, "r", encoding="utf-8") as subtitle:
             self.assertEqual(subtitle.read(), "1\n00:00:01,000 --> 00:00:02,000\nمرحبا\n")
+        self.assertEqual(len(self.directories), 2)
+        self.assertEqual(self.directories[-1][0][0], 1)
+        self.assertTrue(self.directories[-1][1]["succeeded"])
         self.assertFalse(os.path.exists(os.path.join(self.temp.name, "pending", token + ".json")))
         self.assertFalse(self.notifications)
 
