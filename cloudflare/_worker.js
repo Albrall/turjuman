@@ -1119,7 +1119,7 @@ ${body}`);
 };
 
 // lib/board.mjs
-var PROMPT_VERSION = 3;
+var PROMPT_VERSION = 4;
 var MAX_ATTEMPTS = 6;
 var MAX_REFUSALS = 12;
 var STALE_MS = 4e3;
@@ -1148,6 +1148,7 @@ Return ONLY a JSON object that has exactly the same ids as "lines"; each value i
 How to translate:
 - One translation per id. Never merge, split, drop or reorder lines. When a sentence runs across several ids, translate each part so that the parts read naturally one after the other.
 - Write natural Modern Standard Arabic, in the register of professional film subtitles: short, clear, easy to read at a glance. Translate the meaning, not word for word; give idioms, slang and jokes a natural Arabic equivalent.
+- Choose the intended meaning, not the first dictionary meaning: when a word or phrase has more than one sense, use the full sentence and surrounding dialogue to decide what the speaker means. Resolve idioms, sarcasm, references and pronouns from context; do not translate ambiguity literally when the dialogue makes the meaning clear. If it remains genuinely unclear, choose the most natural neutral wording without inventing information.
 - Follow the conversation: who is speaking, to whom, and about what. Take gender and number from the context. Keep the speaker's tone.
 - Keep digits as digits.
 - Keep <i>, <b> and <u> tags around the matching words. Keep a line break ("\\n") where the line has one, and a leading "- " that marks a change of speaker. Keep ♪ signs.
@@ -1496,9 +1497,10 @@ var ask = async (board, indexes, llm, signal, attempt, bare = false) => {
     return lines;
   };
   const request = {
-    context_before: around(first - 4, first),
+    // ستة أسطر قبل الدفعة وأربعة بعدها تعطي الحوار المتصل فرصة أوضح لحسم المعنى، من دون طلب ذكاء اصطناعي إضافي.
+    context_before: around(first - 6, first),
     lines: Object.fromEntries(indexes.map((index) => [String(index + 1), cues[index].text])),
-    context_after: around(last + 1, last + 3)
+    context_after: around(last + 1, last + 5)
   };
   if (board.brief && (board.brief.names.length || board.brief.terms.length)) {
     const here = `${request.context_before.join("\n")}
@@ -3592,8 +3594,12 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
     const extra = /^[A-Za-z0-9%&=._~!*'()+,;:@$-]*$/.test(rawExtra) ? rawExtra : "";
     const sources = sourceSettings(env);
     const origin = originOf(request, env);
-    const filename = new URLSearchParams(extra).get("filename") || "";
-    const { base, merged } = await mergedSubtitles({ type, rawId: encodeURIComponent(id), rawExtra: extra, filename }, cfg, sources, platform.log);
+    const extraParams = new URLSearchParams(extra);
+    const filename = extraParams.get("filename") || "";
+    const kodiClient = extraParams.get("client") === "kodi";
+    extraParams.delete("client");
+    const sourceExtra = extraParams.toString();
+    const { base, merged } = await mergedSubtitles({ type, rawId: encodeURIComponent(id), rawExtra: sourceExtra, filename }, cfg, sources, platform.log);
     if (!base && !isAnimeId(id) && !merged.length) return noticeList(origin, "no-arabic");
     const all = merged;
     const arabic = all.filter((sub) => sub.lang === "ara");
@@ -3680,7 +3686,8 @@ ${error ? `<div class="bad">⚠️ ${clean(error)}</div><p><a href="./configure"
       l: sub.lang === "ara" ? "ara" : lang,
       t: type,
       i: id,
-      n: String(sub.movieReleaseName || sub.subtitleFileName || "").slice(0, 200)
+      n: String(sub.movieReleaseName || sub.subtitleFileName || "").slice(0, 200),
+      ...kodiClient ? { client: "kodi" } : {}
     }));
     const finished = await Promise.all(refs.map(async (ref) => ref.l === "ara" ? true : ready(await keyOf(cfg, ref))));
     const used = /* @__PURE__ */ new Set();
@@ -3849,7 +3856,7 @@ ${lines.join("\n").slice(0, 6e3)}
     const valid = ref && typeof ref.u === "string" && sources.allow.test(ref.u) && ["movie", "series"].includes(ref.t) && ID.test(ref.i || "") && /^[a-z]{3}$/.test(ref.l || "");
     if (!valid) return text(400, "bad subtitle link");
     if (request.method === "HEAD") return vtt(null, false);
-    if (await asksAgain(cfg, await keyOf(cfg, ref))) return vtt(askAgain(), false);
+    if (ref.client !== "kodi" && await asksAgain(cfg, await keyOf(cfg, ref))) return vtt(askAgain(), false);
     const board = await ensureBoard(cfg, ref, sources);
     if (board.state === "wrong") {
       platform.log?.(`refused to translate the wrong episode: ${board.wanted} vs ${board.found}`);

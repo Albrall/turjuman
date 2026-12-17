@@ -1,0 +1,14 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: service.subtitles.tarjuman\n"
+"Language: ar_SA\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "#32000"
+msgid "إعدادات ترجمان"
+msgstr "إعدادات ترجمان"
+
+msgctxt "#32001"
+msgid "رابط ترجمان المحفوظ (رابط Nuvio/Stremio أو HTTPS)"
+msgstr "رابط ترجمان المحفوظ (رابط Nuvio/Stremio أو HTTPS)"
