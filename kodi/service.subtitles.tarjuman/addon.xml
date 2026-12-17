@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<addon id="service.subtitles.tarjuman"
+       name="ترجمان — Arabic subtitles"
+       version="0.1.0"
+       provider-name="Albrall"
+       icon="icon.png">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0" />
+  </requires>
+  <extension point="xbmc.subtitle.module" library="service.py" />
+  <extension point="xbmc.addon.metadata">
+    <summary lang="ar">ترجمات عربية من ترجمان داخل قائمة ترجمات Kodi</summary>
+    <summary lang="en_GB">Arabic subtitles from Tarjuman in Kodi's subtitle dialog</summary>
+    <description lang="ar">يستخدم رابط إعدادات ترجمان المحفوظ نفسه؛ لا تدخل مفاتيح الذكاء الاصطناعي أو المصادر مرة ثانية.</description>
+    <description lang="en_GB">Uses your existing saved Tarjuman link. No need to enter AI or subtitle-source keys again.</description>
+    <platform>all</platform>
+    <license>MIT</license>
+    <source>https://github.com/Albrall/turjuman</source>
+  </extension>
+</addon>

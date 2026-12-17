@@ -301,8 +301,8 @@ describe('a translation, worked on by helpers', () => {
     assert.match(second.messages[0].content, /What you are translating: a test\./)
     const sent = JSON.parse(second.messages[1].content)
     assert.deepEqual(Object.keys(sent.lines), ['11', '12', '13', '14', '15', '16', '17', '18', '19', '20'])
-    assert.deepEqual(sent.context_before, [7, 8, 9, 10].map(n => `Line number ${n} of the test`))
-    assert.deepEqual(sent.context_after, [21, 22].map(n => `Line number ${n} of the test`))
+    assert.deepEqual(sent.context_before, [5, 6, 7, 8, 9, 10].map(n => `Line number ${n} of the test`))
+    assert.deepEqual(sent.context_after, [21, 22, 23, 24].map(n => `Line number ${n} of the test`))
     const first = calls.find(call => JSON.parse(call.messages[1].content).lines['1'])
     assert.deepEqual(JSON.parse(first.messages[1].content).context_before, [])
     assert.equal((await run('ok-no-effort')).calls[0].reasoning_effort, undefined)
@@ -869,11 +869,16 @@ describe('a provider that turns down what a request says', () => {
       const { board, calls } = await translate(model, 50, [22])
       assert.equal(board.state, 'done')
       assertAllBut(board, [22])
-      // the batch of ten, then two lines of it, then the line: each request with the line in it is turned down, and no other
+      // The wider context can make the neighbouring batch include the flagged line too. It is retried without context;
+      // once that line is marked as written, the remaining batches go through normally.
       const refused = calls.filter(call => call.turnedDown)
-      assert.deepEqual(refused.map(call => linesOf(call).length), [10, 2, 1])
-      assert.ok(refused.every(call => linesOf(call).includes(22)))
-      assert.equal(calls.length, 5 + 5 + 2)
+      assert.deepEqual(refused.map(call => linesOf(call).length), [10, 10, 2, 1])
+      assert.ok(refused.every(call => {
+        const request = JSON.parse(call.messages.at(-1).content)
+        return Object.values(request.lines).some(line => line.includes('FLAGGED')) ||
+          [...request.context_before, ...request.context_after].some(line => line.includes('FLAGGED'))
+      }))
+      assert.equal(calls.length, 17)
       // what a request field refusal would have cost is untouched
       assert.deepEqual(board.caps, { effort: false, temperature: true, json: true })
     })
@@ -901,7 +906,7 @@ describe('a provider that turns down what a request says', () => {
     assertAllBut(board, [19])
     const third = calls.find(call => linesOf(call).includes(20) && linesOf(call).length === 10)
     assert.equal(third.turnedDown, undefined)
-    assert.deepEqual(JSON.parse(third.messages[1].content).context_before, ['Line number 17 of the test', 'Line number 18 of the test', 'Line number 19 of the test'])
+    assert.deepEqual(JSON.parse(third.messages[1].content).context_before, ['Line number 15 of the test', 'Line number 16 of the test', 'Line number 17 of the test', 'Line number 18 of the test', 'Line number 19 of the test'])
     assert.equal(calls.filter(call => call.turnedDown).length, 3)
   })
 
@@ -1042,7 +1047,7 @@ describe('a provider that turns down what a request says', () => {
     assert.deepEqual(board.brief.names.map(entry => entry.name), BRIEF.names.map(entry => entry.name))
     assert.deepEqual(board.brief.terms, BRIEF.terms)
     assert.equal(board.briefDraft, null)
-    assert.equal(calls.length, 4 + 5 + 2)
+    assert.equal(calls.length, 18)   // the wider context makes the adjacent batch retry without the rejected line
   })
 
   test('a brief turned down in every part: the translation goes ahead without it', async () => {
@@ -1335,7 +1340,7 @@ describe('نسخة البرومبت: الحفظ لا يخدم ترجمة قدي�
   test('the prompts are the ones PROMPT_VERSION counts, and the cache key carries the number', async () => {
     const print = await digest(prompts().join('\u0000'))
     // Raising PROMPT_VERSION means updating this line in the same commit — that is the point of the test
-    const PINNED = { version: 3, hash: '56d1e8cfa99e2f4e' }
+    const PINNED = { version: 4, hash: 'fe36abf303487cb5' }
     assert.equal(PROMPT_VERSION, PINNED.version, 'PROMPT_VERSION and the prompts changed together: update PINNED after raising the number')
     assert.equal(print, PINNED.hash)
     // the three prompts are all that a stored translation depends on: any edit shows up in the hash

@@ -1,0 +1,14 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: service.subtitles.tarjuman\n"
+"Language: en_GB\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgctxt "#32000"
+msgid "Tarjuman settings"
+msgstr "Tarjuman settings"
+
+msgctxt "#32001"
+msgid "Saved Tarjuman link (Nuvio/Stremio link or HTTPS)"
+msgstr "Saved Tarjuman link (Nuvio/Stremio link or HTTPS)"

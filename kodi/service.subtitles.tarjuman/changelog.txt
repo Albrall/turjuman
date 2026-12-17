@@ -1,0 +1,5 @@
+0.1.0
+- First Kodi subtitle-service adapter for Tarjuman.
+- Reuse the saved Tarjuman/Nuvio link as the only required setting.
+- Resolve playback metadata from Kodi and use the existing subtitle-list and WebVTT routes.
+- Convert the selected WebVTT to SRT in Kodi's add-on profile.

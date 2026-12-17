@@ -959,6 +959,19 @@ describe('picked twice: a translation is only made when the viewer asks for it',
     assert.equal(source.hits.file, files)   // and the subtitle itself was not even fetched
   })
 
+  test('Kodi treats choosing a subtitle in its own dialog as the explicit pick', async () => {
+    const cfg = twice('ok-kodi-client')
+    const before = source.hits.list.length
+    const [entry] = await listed(cfg, 'movie/tt0000999/client=kodi&filename=Some.Film.2020.1080p.mkv')
+    assert.ok(entry, 'the existing subtitle route returns the result to Kodi')
+    assert.ok(source.hits.list.length > before, 'the subtitle provider is queried')
+    assert.ok(source.hits.list.slice(before).every(path => !path.includes('client=kodi')), 'the private client marker is not forwarded to subtitle providers')
+    const result = await track(entry.url)
+    assert.equal(result.notes.length, 0, 'Kodi receives a subtitle, not Stremio’s second-pick notice')
+    assertAllArabic(result.lines)
+    assert.equal(callsOf('ok-kodi-client'), BATCHES)
+  })
+
   test('the second pick translates; then the name in the list says it is ready', async () => {
     const cfg = twice('ok-twice-2')
     const [{ url }] = await listed(cfg, 'movie/tt0000001')
