@@ -305,7 +305,16 @@ def _download(token):
         output = cache_path(_profile_dir(), track_url)
         with open(output, "wb") as handle:
             handle.write(subtitle.encode("utf-8"))
-        return [output]
+        directory_handle = int(sys.argv[1])
+        item = xbmcgui.ListItem(label=output)
+        xbmcplugin.addDirectoryItem(
+            handle=directory_handle, url=output, listitem=item, isFolder=False
+        )
+        xbmcplugin.endOfDirectory(
+            directory_handle, succeeded=True, updateListing=False, cacheToDisc=False
+        )
+        # Kodi consumes the directory item above; the script's return value is ignored.
+        return []
     except TarjumanError as error:
         _notify(str(error), True)
     except Exception:
@@ -314,6 +323,10 @@ def _download(token):
         except Exception:
             pass
         _notify("تعذّر تنزيل الترجمة؛ أعد البحث أو تحقق من إعدادات ترجمان", True)
+    try:
+        xbmcplugin.endOfDirectory(int(sys.argv[1]), succeeded=False, cacheToDisc=False)
+    except Exception:
+        pass
     return []
 
 

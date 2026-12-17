@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 ADDON = ROOT / "service.subtitles.tarjuman"
-OUTPUT = ROOT / "dist" / "service.subtitles.tarjuman-0.1.0.zip"
+OUTPUT = ROOT / "dist" / "service.subtitles.tarjuman-0.1.1.zip"
 
 
 def build():

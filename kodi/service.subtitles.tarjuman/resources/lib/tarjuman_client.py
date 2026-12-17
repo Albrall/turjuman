@@ -84,7 +84,7 @@ def make_subtitles_url(base, media_type, imdb, season=None, episode=None, filena
 
 
 def request_bytes(url, timeout=25):
-    request = urllib.request.Request(url, headers={"User-Agent": "Tarjuman-Kodi/0.1.0", "Accept": "application/json, text/vtt, */*"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Tarjuman-Kodi/0.1.1", "Accept": "application/json, text/vtt, */*"})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)

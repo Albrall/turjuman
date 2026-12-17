@@ -1,3 +1,6 @@
+0.1.1
+- Fix subtitle downloads by registering the generated SRT through Kodi's directory-item API.
+
 0.1.0
 - First Kodi subtitle-service adapter for Tarjuman.
 - Reuse the saved Tarjuman/Nuvio link as the only required setting.
